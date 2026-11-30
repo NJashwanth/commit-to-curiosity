@@ -383,3 +383,24 @@ async fn concurrent_pushes_and_pops_balance_out() {
     c.write_all(&resp_cmd(&["LLEN", "queue"])).await.unwrap();
     assert_eq!(read_exactly(&mut c, 6).await, b":800\r\n");
 }
+
+#[tokio::test]
+async fn hashes_over_the_wire() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    c.write_all(&resp_cmd(&[
+        "HSET", "user:1", "name", "Ada", "lang", "Rust",
+    ]))
+    .await
+    .unwrap();
+    assert_eq!(read_exactly(&mut c, 4).await, b":2\r\n");
+    c.write_all(&resp_cmd(&["HGETALL", "user:1"]))
+        .await
+        .unwrap();
+    let want = b"*4\r\n$4\r\nname\r\n$3\r\nAda\r\n$4\r\nlang\r\n$4\r\nRust\r\n";
+    assert_eq!(read_exactly(&mut c, want.len()).await, want);
+    c.write_all(&resp_cmd(&["HINCRBY", "user:1", "visits", "3"]))
+        .await
+        .unwrap();
+    assert_eq!(read_exactly(&mut c, 4).await, b":3\r\n");
+}

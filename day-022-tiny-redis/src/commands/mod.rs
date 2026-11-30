@@ -1,6 +1,7 @@
 //! Command table and dispatch.
 
 pub mod conn;
+pub mod hashes;
 pub mod keys;
 pub mod lists;
 pub mod strings;
@@ -32,6 +33,7 @@ static TABLE: &[&[Spec]] = &[
     strings::COMMANDS,
     keys::COMMANDS,
     lists::COMMANDS,
+    hashes::COMMANDS,
 ];
 
 pub fn lookup(name: &[u8]) -> Option<&'static Spec> {

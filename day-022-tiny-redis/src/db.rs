@@ -10,12 +10,15 @@ use crate::expiry::{Clock, ExpireIndex};
 use crate::glob::glob_match;
 use crate::resp::Value;
 
+/// Field to value map used by the hash type.
+pub type FieldMap = IndexMap<Vec<u8>, Vec<u8>>;
+
 /// A value stored under a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Object {
     Str(Vec<u8>),
     List(VecDeque<Vec<u8>>),
-    Hash(IndexMap<Vec<u8>, Vec<u8>>),
+    Hash(FieldMap),
 }
 
 impl Object {
@@ -178,6 +181,15 @@ impl Db {
         }
     }
 
+    /// Looks up a hash; a key of another type yields a WRONGTYPE error.
+    pub fn get_hash_mut(&mut self, key: &[u8]) -> Result<Option<&mut FieldMap>, Value> {
+        match self.get_obj_mut(key) {
+            None => Ok(None),
+            Some(Object::Hash(h)) => Ok(Some(h)),
+            Some(_) => Err(wrongtype()),
+        }
+    }
+
     /// Sets an absolute deadline. Returns false if the key does not exist.
     pub fn set_expire(&mut self, key: &[u8], at_ms: u64) -> bool {
         self.expire_if_needed(key);
@@ -291,6 +303,18 @@ mod tests {
         assert_eq!(db.get_list_mut(b"s").unwrap_err(), wrongtype());
         assert_eq!(db.get_list_mut(b"nope").unwrap(), None);
         assert_eq!(db.get_list_mut(b"l").unwrap().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hash_lookup_reports_wrongtype() {
+        let (mut db, _) = db();
+        db.insert(b"s".to_vec(), s("x"));
+        let mut h = IndexMap::new();
+        h.insert(b"f".to_vec(), b"v".to_vec());
+        db.insert(b"h".to_vec(), Object::Hash(h));
+        assert_eq!(db.get_hash_mut(b"s").unwrap_err(), wrongtype());
+        assert_eq!(db.get_hash_mut(b"nope").unwrap(), None);
+        assert_eq!(db.get_hash_mut(b"h").unwrap().unwrap().len(), 1);
     }
 
     #[test]
