@@ -404,3 +404,127 @@ async fn hashes_over_the_wire() {
         .unwrap();
     assert_eq!(read_exactly(&mut c, 4).await, b":3\r\n");
 }
+
+/// Reads one complete RESP value from the stream and returns its raw bytes.
+async fn read_reply(stream: &mut TcpStream) -> Vec<u8> {
+    let mut raw = Vec::new();
+    let mut pending = 1;
+    while pending > 0 {
+        let line = read_line(stream).await;
+        raw.extend_from_slice(line.as_bytes());
+        raw.extend_from_slice(b"\r\n");
+        pending -= 1;
+        match line.as_bytes()[0] {
+            b'*' => pending += line[1..].parse::<i64>().unwrap().max(0) as usize,
+            b'$' => {
+                let n: i64 = line[1..].parse().unwrap();
+                if n >= 0 {
+                    let body = read_exactly(stream, n as usize + 2).await;
+                    raw.extend_from_slice(&body);
+                }
+            }
+            _ => {}
+        }
+    }
+    raw
+}
+
+#[tokio::test]
+async fn pubsub_fan_out_over_tcp() {
+    let s = start().await;
+    let mut subs = Vec::new();
+    for _ in 0..3 {
+        let mut c = TcpStream::connect(s.addr).await.unwrap();
+        c.write_all(&resp_cmd(&["SUBSCRIBE", "news"]))
+            .await
+            .unwrap();
+        let ack = read_reply(&mut c).await;
+        assert_eq!(ack, b"*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n");
+        subs.push(c);
+    }
+    let mut publisher = TcpStream::connect(s.addr).await.unwrap();
+    publisher
+        .write_all(&resp_cmd(&["PUBLISH", "news", "hello"]))
+        .await
+        .unwrap();
+    assert_eq!(read_exactly(&mut publisher, 4).await, b":3\r\n");
+    for c in &mut subs {
+        let msg = read_reply(c).await;
+        assert_eq!(msg, b"*3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
+    }
+}
+
+#[tokio::test]
+async fn subscriber_mode_over_tcp() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    c.write_all(&resp_cmd(&["SUBSCRIBE", "ch"])).await.unwrap();
+    read_reply(&mut c).await;
+    c.write_all(&resp_cmd(&["GET", "k"])).await.unwrap();
+    let err = read_reply(&mut c).await;
+    assert!(err.starts_with(b"-ERR Can't execute 'get'"));
+    c.write_all(&resp_cmd(&["PING"])).await.unwrap();
+    assert_eq!(read_reply(&mut c).await, b"*2\r\n$4\r\npong\r\n$0\r\n\r\n");
+    c.write_all(&resp_cmd(&["UNSUBSCRIBE"])).await.unwrap();
+    assert_eq!(
+        read_reply(&mut c).await,
+        b"*3\r\n$11\r\nunsubscribe\r\n$2\r\nch\r\n:0\r\n"
+    );
+    c.write_all(&resp_cmd(&["PING"])).await.unwrap();
+    assert_eq!(read_exactly(&mut c, 7).await, b"+PONG\r\n");
+}
+
+#[tokio::test]
+async fn disconnected_subscribers_are_forgotten() {
+    let s = start().await;
+    let mut sub = TcpStream::connect(s.addr).await.unwrap();
+    sub.write_all(&resp_cmd(&["SUBSCRIBE", "ch"]))
+        .await
+        .unwrap();
+    read_reply(&mut sub).await;
+    let mut publisher = TcpStream::connect(s.addr).await.unwrap();
+    publisher
+        .write_all(&resp_cmd(&["PUBLISH", "ch", "x"]))
+        .await
+        .unwrap();
+    assert_eq!(read_exactly(&mut publisher, 4).await, b":1\r\n");
+    read_reply(&mut sub).await;
+    drop(sub);
+    let mut last = String::new();
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        publisher
+            .write_all(&resp_cmd(&["PUBLISH", "ch", "x"]))
+            .await
+            .unwrap();
+        last = read_line(&mut publisher).await;
+        if last == ":0" {
+            break;
+        }
+    }
+    assert_eq!(last, ":0");
+}
+
+#[tokio::test]
+async fn messages_published_while_pipelining_are_not_lost() {
+    let s = start().await;
+    let mut sub = TcpStream::connect(s.addr).await.unwrap();
+    sub.write_all(&resp_cmd(&["SUBSCRIBE", "stream"]))
+        .await
+        .unwrap();
+    read_reply(&mut sub).await;
+    let mut publisher = TcpStream::connect(s.addr).await.unwrap();
+    let mut batch = Vec::new();
+    for i in 0..200 {
+        batch.extend_from_slice(&resp_cmd(&["PUBLISH", "stream", &format!("m{i}")]));
+    }
+    publisher.write_all(&batch).await.unwrap();
+    for i in 0..200 {
+        let msg = read_reply(&mut sub).await;
+        let want = format!(
+            "*3\r\n$7\r\nmessage\r\n$6\r\nstream\r\n${}\r\nm{i}\r\n",
+            format!("m{i}").len()
+        );
+        assert_eq!(msg, want.as_bytes());
+    }
+}

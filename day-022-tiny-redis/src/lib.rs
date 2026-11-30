@@ -5,6 +5,7 @@ pub mod connection;
 pub mod db;
 pub mod expiry;
 pub mod glob;
+pub mod pubsub;
 pub mod resp;
 pub mod server;
 pub mod session;

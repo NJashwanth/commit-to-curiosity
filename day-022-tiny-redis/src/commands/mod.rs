@@ -7,24 +7,48 @@ pub mod lists;
 pub mod strings;
 
 use crate::db::Db;
+use crate::pubsub;
 use crate::resp::Value;
 
 /// A command implementation. `args[0]` is the command name as sent.
 pub type Handler = fn(&mut Db, &[Vec<u8>]) -> Value;
+
+/// Commands that need per-connection state or other shared state, so a
+/// [`Session`](crate::session::Session) runs them instead of a plain handler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionCmd {
+    Subscribe,
+    Unsubscribe,
+    Publish,
+}
+
+pub enum Exec {
+    /// Runs against the database alone.
+    Db(Handler),
+    Session(SessionCmd),
+}
 
 /// Static description of one command.
 pub struct Spec {
     pub name: &'static str,
     /// Exact argument count including the name; negative means "at least".
     pub arity: i32,
-    pub handler: Handler,
+    pub exec: Exec,
 }
 
 const fn spec(name: &'static str, arity: i32, handler: Handler) -> Spec {
     Spec {
         name,
         arity,
-        handler,
+        exec: Exec::Db(handler),
+    }
+}
+
+pub(crate) const fn special(name: &'static str, arity: i32, cmd: SessionCmd) -> Spec {
+    Spec {
+        name,
+        arity,
+        exec: Exec::Session(cmd),
     }
 }
 
@@ -34,6 +58,7 @@ static TABLE: &[&[Spec]] = &[
     keys::COMMANDS,
     lists::COMMANDS,
     hashes::COMMANDS,
+    pubsub::COMMANDS,
 ];
 
 pub fn lookup(name: &[u8]) -> Option<&'static Spec> {

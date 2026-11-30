@@ -23,6 +23,7 @@ pub async fn handle(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut session = Session::new(shared);
+    let mut pushes = session.take_push_rx();
     let mut buf = BytesMut::with_capacity(4096);
     let mut out: Vec<u8> = Vec::with_capacity(4096);
     loop {
@@ -64,6 +65,13 @@ pub async fn handle(
                 Ok(0) | Err(_) => return,
                 Ok(_) => {}
             },
+            Some(first) = pushes.recv() => {
+                // A published message: write it, plus anything queued behind it.
+                first.encode(&mut out);
+                while let Ok(more) = pushes.try_recv() {
+                    more.encode(&mut out);
+                }
+            }
             _ = shutdown.changed() => return,
         }
     }
