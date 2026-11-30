@@ -1,0 +1,24 @@
+[package]
+name = "tiny-redis"
+version = "0.1.0"
+edition = "2021"
+authors = ["Jashwanth Neela"]
+license = "MIT"
+description = "A Redis-compatible in-memory server written in Rust with tokio"
+default-run = "tiny-redis"
+
+[lib]
+name = "tiny_redis"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tiny-redis"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
+bytes = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -88,3 +88,8 @@ day-007-tiny-gpt/checkpoints/
 day-019-tiny-diffusion/checkpoints/
 day-019-tiny-diffusion/runs/
 day-019-tiny-diffusion/*.csv
+
+# --- day-022 tiny-redis: append-only files and build output ---
+*.aof
+day-022-tiny-redis/data/
+day-022-tiny-redis/target/
