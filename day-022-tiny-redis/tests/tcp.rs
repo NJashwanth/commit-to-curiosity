@@ -333,3 +333,53 @@ async fn read_line(stream: &mut TcpStream) -> String {
     }
     String::from_utf8(line).unwrap().trim_end().to_string()
 }
+
+#[tokio::test]
+async fn lists_over_the_wire() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    c.write_all(&resp_cmd(&["LPUSH", "days", "22", "21", "20"]))
+        .await
+        .unwrap();
+    assert_eq!(read_exactly(&mut c, 4).await, b":3\r\n");
+    c.write_all(&resp_cmd(&["LRANGE", "days", "0", "-1"]))
+        .await
+        .unwrap();
+    let want = b"*3\r\n$2\r\n20\r\n$2\r\n21\r\n$2\r\n22\r\n";
+    assert_eq!(read_exactly(&mut c, want.len()).await, want);
+    c.write_all(&resp_cmd(&["GET", "days"])).await.unwrap();
+    let want = b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
+    assert_eq!(read_exactly(&mut c, want.len()).await, want);
+}
+
+#[tokio::test]
+async fn concurrent_pushes_and_pops_balance_out() {
+    let s = start().await;
+    let mut tasks = Vec::new();
+    for t in 0..8 {
+        let addr = s.addr;
+        tasks.push(tokio::spawn(async move {
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            let mut batch = Vec::new();
+            for i in 0..100 {
+                batch.extend_from_slice(&resp_cmd(&["RPUSH", "queue", &format!("{t}-{i}")]));
+            }
+            c.write_all(&batch).await.unwrap();
+            let mut seen = 0;
+            let mut buf = Vec::new();
+            while seen < 100 {
+                let mut chunk = [0u8; 2048];
+                let n = c.read(&mut chunk).await.unwrap();
+                assert!(n > 0);
+                buf.extend_from_slice(&chunk[..n]);
+                seen = buf.iter().filter(|&&b| b == b'\n').count();
+            }
+        }));
+    }
+    for t in tasks {
+        t.await.unwrap();
+    }
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    c.write_all(&resp_cmd(&["LLEN", "queue"])).await.unwrap();
+    assert_eq!(read_exactly(&mut c, 6).await, b":800\r\n");
+}

@@ -169,6 +169,15 @@ impl Db {
         }
     }
 
+    /// Looks up a list; a key of another type yields a WRONGTYPE error.
+    pub fn get_list_mut(&mut self, key: &[u8]) -> Result<Option<&mut VecDeque<Vec<u8>>>, Value> {
+        match self.get_obj_mut(key) {
+            None => Ok(None),
+            Some(Object::List(l)) => Ok(Some(l)),
+            Some(_) => Err(wrongtype()),
+        }
+    }
+
     /// Sets an absolute deadline. Returns false if the key does not exist.
     pub fn set_expire(&mut self, key: &[u8], at_ms: u64) -> bool {
         self.expire_if_needed(key);
@@ -272,6 +281,16 @@ mod tests {
         assert_eq!(db.get_str_mut(b"l").unwrap_err(), wrongtype());
         assert_eq!(db.get_str_mut(b"nope").unwrap(), None);
         assert_eq!(db.get_str_mut(b"s").unwrap().unwrap(), &mut b"x".to_vec());
+    }
+
+    #[test]
+    fn list_lookup_reports_wrongtype() {
+        let (mut db, _) = db();
+        db.insert(b"s".to_vec(), s("x"));
+        db.insert(b"l".to_vec(), Object::List(VecDeque::from([b"a".to_vec()])));
+        assert_eq!(db.get_list_mut(b"s").unwrap_err(), wrongtype());
+        assert_eq!(db.get_list_mut(b"nope").unwrap(), None);
+        assert_eq!(db.get_list_mut(b"l").unwrap().unwrap().len(), 1);
     }
 
     #[test]

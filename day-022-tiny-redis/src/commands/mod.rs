@@ -2,6 +2,7 @@
 
 pub mod conn;
 pub mod keys;
+pub mod lists;
 pub mod strings;
 
 use crate::db::Db;
@@ -26,7 +27,12 @@ const fn spec(name: &'static str, arity: i32, handler: Handler) -> Spec {
     }
 }
 
-static TABLE: &[&[Spec]] = &[conn::COMMANDS, strings::COMMANDS, keys::COMMANDS];
+static TABLE: &[&[Spec]] = &[
+    conn::COMMANDS,
+    strings::COMMANDS,
+    keys::COMMANDS,
+    lists::COMMANDS,
+];
 
 pub fn lookup(name: &[u8]) -> Option<&'static Spec> {
     let name = name.to_ascii_lowercase();
