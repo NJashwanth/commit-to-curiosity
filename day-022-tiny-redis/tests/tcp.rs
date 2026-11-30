@@ -194,3 +194,89 @@ async fn large_bulk_arrives_in_many_reads() {
         .iter()
         .all(|&b| b == b'x'));
 }
+
+fn resp_cmd(parts: &[&str]) -> Vec<u8> {
+    let mut out = format!("*{}\r\n", parts.len()).into_bytes();
+    for p in parts {
+        out.extend_from_slice(format!("${}\r\n{p}\r\n", p.len()).as_bytes());
+    }
+    out
+}
+
+#[tokio::test]
+async fn strings_over_the_wire() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    c.write_all(&resp_cmd(&["SET", "greeting", "hello"]))
+        .await
+        .unwrap();
+    assert_eq!(read_exactly(&mut c, 5).await, b"+OK\r\n");
+    c.write_all(&resp_cmd(&["GET", "greeting"])).await.unwrap();
+    assert_eq!(read_exactly(&mut c, 11).await, b"$5\r\nhello\r\n");
+    c.write_all(&resp_cmd(&["INCR", "n"])).await.unwrap();
+    assert_eq!(read_exactly(&mut c, 4).await, b":1\r\n");
+}
+
+#[tokio::test]
+async fn pipelined_incr_is_ordered() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    let mut batch = Vec::new();
+    for _ in 0..500 {
+        batch.extend_from_slice(&resp_cmd(&["INCR", "counter"]));
+    }
+    c.write_all(&batch).await.unwrap();
+    let mut expected = Vec::new();
+    for i in 1..=500 {
+        expected.extend_from_slice(format!(":{i}\r\n").as_bytes());
+    }
+    assert_eq!(read_exactly(&mut c, expected.len()).await, expected);
+}
+
+#[tokio::test]
+async fn clients_share_one_keyspace() {
+    let s = start().await;
+    let mut writer = TcpStream::connect(s.addr).await.unwrap();
+    let mut reader = TcpStream::connect(s.addr).await.unwrap();
+    writer
+        .write_all(&resp_cmd(&["SET", "shared", "yes"]))
+        .await
+        .unwrap();
+    assert_eq!(read_exactly(&mut writer, 5).await, b"+OK\r\n");
+    reader
+        .write_all(&resp_cmd(&["GET", "shared"]))
+        .await
+        .unwrap();
+    assert_eq!(read_exactly(&mut reader, 9).await, b"$3\r\nyes\r\n");
+}
+
+#[tokio::test]
+async fn concurrent_increments_are_not_lost() {
+    let s = start().await;
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let addr = s.addr;
+        tasks.push(tokio::spawn(async move {
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            let mut batch = Vec::new();
+            for _ in 0..50 {
+                batch.extend_from_slice(&resp_cmd(&["INCR", "hits"]));
+            }
+            c.write_all(&batch).await.unwrap();
+            // Each reply is ":<n>\r\n"; drain without parsing exactly.
+            let mut seen = Vec::new();
+            while seen.iter().filter(|&&b| b == b'\n').count() < 50 {
+                let mut chunk = [0u8; 1024];
+                let n = c.read(&mut chunk).await.unwrap();
+                assert!(n > 0);
+                seen.extend_from_slice(&chunk[..n]);
+            }
+        }));
+    }
+    for t in tasks {
+        t.await.unwrap();
+    }
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    c.write_all(&resp_cmd(&["GET", "hits"])).await.unwrap();
+    assert_eq!(read_exactly(&mut c, 10).await, b"$4\r\n1000\r\n");
+}

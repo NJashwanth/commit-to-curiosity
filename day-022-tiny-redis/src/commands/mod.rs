@@ -1,11 +1,13 @@
 //! Command table and dispatch.
 
 pub mod conn;
+pub mod strings;
 
+use crate::db::Db;
 use crate::resp::Value;
 
 /// A command implementation. `args[0]` is the command name as sent.
-pub type Handler = fn(&[Vec<u8>]) -> Value;
+pub type Handler = fn(&mut Db, &[Vec<u8>]) -> Value;
 
 /// Static description of one command.
 pub struct Spec {
@@ -23,7 +25,7 @@ const fn spec(name: &'static str, arity: i32, handler: Handler) -> Spec {
     }
 }
 
-static TABLE: &[&[Spec]] = &[conn::COMMANDS];
+static TABLE: &[&[Spec]] = &[conn::COMMANDS, strings::COMMANDS];
 
 pub fn lookup(name: &[u8]) -> Option<&'static Spec> {
     let name = name.to_ascii_lowercase();
@@ -59,40 +61,32 @@ pub fn unknown_command(args: &[Vec<u8>]) -> Value {
     Value::Error(msg)
 }
 
-/// The result of running one request.
-pub struct Reply {
-    pub value: Value,
-    /// Close the connection after writing the reply.
-    pub close: bool,
+pub const ERR_SYNTAX: &str = "ERR syntax error";
+pub const ERR_NOT_INTEGER: &str = "ERR value is not an integer or out of range";
+
+pub fn syntax_error() -> Value {
+    Value::error(ERR_SYNTAX)
 }
 
-/// Runs one command. An empty request produces no reply.
-pub fn dispatch(args: &[Vec<u8>]) -> Option<Reply> {
-    let name = args.first()?;
-    let value = match lookup(name) {
-        None => unknown_command(args),
-        Some(spec) if !arity_ok(spec.arity, args.len()) => wrong_arity(spec.name),
-        Some(spec) => {
-            let value = (spec.handler)(args);
-            return Some(Reply {
-                close: spec.name == "quit",
-                value,
-            });
-        }
-    };
-    Some(Reply {
-        value,
-        close: false,
-    })
+pub fn not_integer() -> Value {
+    Value::error(ERR_NOT_INTEGER)
+}
+
+/// Parses an integer the way Redis does: optional minus sign, no plus sign,
+/// no spaces and no leading zeros.
+pub fn parse_i64(bytes: &[u8]) -> Option<i64> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let n: i64 = text.parse().ok()?;
+    (n.to_string() == text).then_some(n)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::session::{Session, Shared};
 
-    fn run(parts: &[&str]) -> Value {
-        let args: Vec<Vec<u8>> = parts.iter().map(|p| p.as_bytes().to_vec()).collect();
-        dispatch(&args).unwrap().value
+    pub fn session() -> Session {
+        Session::new(Shared::new(Db::new()))
     }
 
     #[test]
@@ -106,24 +100,46 @@ mod tests {
 
     #[test]
     fn unknown_command_lists_args() {
+        let mut s = session();
         assert_eq!(
-            run(&["nope", "a", "b"]),
+            s.exec_strs(&["nope", "a", "b"]),
             Value::error("ERR unknown command 'nope', with args beginning with: 'a' 'b' ")
         );
         assert_eq!(
-            run(&["nope"]),
+            s.exec_strs(&["nope"]),
             Value::error("ERR unknown command 'nope', with args beginning with: ")
         );
     }
 
     #[test]
     fn empty_request_has_no_reply() {
-        assert!(dispatch(&[]).is_none());
+        assert!(session().execute(&[]).replies.is_empty());
     }
 
     #[test]
     fn lookup_is_case_insensitive() {
         assert!(lookup(b"PiNg").is_some());
         assert!(lookup(b"missing").is_none());
+    }
+
+    #[test]
+    fn integer_parsing_is_strict() {
+        assert_eq!(parse_i64(b"0"), Some(0));
+        assert_eq!(parse_i64(b"-15"), Some(-15));
+        assert_eq!(parse_i64(b"9223372036854775807"), Some(i64::MAX));
+        for bad in [
+            "",
+            "+1",
+            " 1",
+            "1 ",
+            "01",
+            "-0",
+            "1.5",
+            "abc",
+            "9223372036854775808",
+        ] {
+            assert_eq!(parse_i64(bad.as_bytes()), None, "{bad:?}");
+        }
+        assert_eq!(parse_i64(&[0xff, 0xfe]), None);
     }
 }

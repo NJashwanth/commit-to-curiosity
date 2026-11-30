@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
@@ -10,6 +11,8 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::connection;
+use crate::db::Db;
+use crate::session::Shared;
 
 /// How long shutdown waits for connections to finish before aborting them.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -63,12 +66,16 @@ pub fn usage() -> &'static str {
 /// A bound server that has not started accepting connections yet.
 pub struct Server {
     listener: TcpListener,
+    shared: Arc<Shared>,
 }
 
 impl Server {
     pub async fn bind(config: &Config) -> io::Result<Server> {
         let listener = TcpListener::bind((config.bind.as_str(), config.port)).await?;
-        Ok(Server { listener })
+        Ok(Server {
+            listener,
+            shared: Shared::new(Db::new()),
+        })
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -91,7 +98,7 @@ impl Server {
                         Err(e) => return Err(e),
                     };
                     let _ = stream.set_nodelay(true);
-                    connections.spawn(connection::handle(stream, stop_rx.clone()));
+                    connections.spawn(connection::handle(stream, self.shared.clone(), stop_rx.clone()));
                 }
                 _ = &mut shutdown => break,
                 // Reap finished connection tasks so the set does not grow forever.

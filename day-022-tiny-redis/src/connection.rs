@@ -9,13 +9,20 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 
-use crate::commands;
+use std::sync::Arc;
+
 use crate::resp::{parse_request, Value};
+use crate::session::{Session, Shared};
 
 /// Connections whose unparsed input grows past this are dropped.
 const MAX_BUFFERED: usize = 1024 * 1024 * 1024;
 
-pub async fn handle(mut stream: TcpStream, mut shutdown: watch::Receiver<bool>) {
+pub async fn handle(
+    mut stream: TcpStream,
+    shared: Arc<Shared>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let mut session = Session::new(shared);
     let mut buf = BytesMut::with_capacity(4096);
     let mut out: Vec<u8> = Vec::with_capacity(4096);
     loop {
@@ -24,12 +31,13 @@ pub async fn handle(mut stream: TcpStream, mut shutdown: watch::Receiver<bool>) 
             match parse_request(&buf) {
                 Ok(Some((args, used))) => {
                     buf.advance(used);
-                    if let Some(reply) = commands::dispatch(&args) {
-                        reply.value.encode(&mut out);
-                        if reply.close {
-                            close = true;
-                            break;
-                        }
+                    let outcome = session.execute(&args);
+                    for reply in &outcome.replies {
+                        reply.encode(&mut out);
+                    }
+                    if outcome.close {
+                        close = true;
+                        break;
                     }
                 }
                 Ok(None) => break,
