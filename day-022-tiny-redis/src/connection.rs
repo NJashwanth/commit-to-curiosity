@@ -1,36 +1,62 @@
 //! Per-client connection task.
 //!
-//! This first version only understands PING, in either inline form (`PING\r\n`)
-//! or as a RESP array. It scans complete lines of the input and answers `+PONG`
-//! for each `PING`. The next commit replaces the scanner with a real RESP parser.
+//! Bytes are read into one growing buffer. Every complete request in the buffer
+//! is parsed and executed before anything is written, so a client that
+//! pipelines a thousand commands gets all the replies back in one write.
 
+use bytes::{Buf, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 
-pub async fn handle(mut stream: TcpStream, mut shutdown: watch::Receiver<bool>) {
-    let mut pending: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        let n = tokio::select! {
-            read = stream.read(&mut chunk) => match read {
-                Ok(0) | Err(_) => return,
-                Ok(n) => n,
-            },
-            _ = shutdown.changed() => return,
-        };
-        pending.extend_from_slice(&chunk[..n]);
+use crate::commands;
+use crate::resp::{parse_request, Value};
 
-        let mut out = Vec::new();
-        while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = pending.drain(..=pos).collect();
-            let line = line.trim_ascii();
-            if line.eq_ignore_ascii_case(b"PING") {
-                out.extend_from_slice(b"+PONG\r\n");
+/// Connections whose unparsed input grows past this are dropped.
+const MAX_BUFFERED: usize = 1024 * 1024 * 1024;
+
+pub async fn handle(mut stream: TcpStream, mut shutdown: watch::Receiver<bool>) {
+    let mut buf = BytesMut::with_capacity(4096);
+    let mut out: Vec<u8> = Vec::with_capacity(4096);
+    loop {
+        let mut close = false;
+        loop {
+            match parse_request(&buf) {
+                Ok(Some((args, used))) => {
+                    buf.advance(used);
+                    if let Some(reply) = commands::dispatch(&args) {
+                        reply.value.encode(&mut out);
+                        if reply.close {
+                            close = true;
+                            break;
+                        }
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    Value::error(format!("ERR Protocol error: {e}")).encode(&mut out);
+                    close = true;
+                    break;
+                }
             }
         }
-        if !out.is_empty() && stream.write_all(&out).await.is_err() {
+        if !out.is_empty() {
+            if stream.write_all(&out).await.is_err() {
+                return;
+            }
+            out.clear();
+        }
+        if close || buf.len() > MAX_BUFFERED {
+            let _ = stream.shutdown().await;
             return;
+        }
+
+        tokio::select! {
+            read = stream.read_buf(&mut buf) => match read {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            },
+            _ = shutdown.changed() => return,
         }
     }
 }
