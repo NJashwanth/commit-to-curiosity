@@ -1,0 +1,44 @@
+SET greeting hello
+GET greeting
+GET missing
+INCR counter
+INCRBY counter 10
+APPEND greeting " world"
+STRLEN greeting
+LPUSH days 22 21 20
+LRANGE days 0 -1
+LPUSH greeting x
+GET days
+HSET h a 1 b 2
+HGETALL h
+HINCRBY h a 5
+TYPE h
+TYPE days
+TYPE nothing
+EXISTS greeting days nothing
+SET k v NX
+SET k v2 NX
+SET k v3 XX
+GET k
+MGET k greeting nothing
+DEL k greeting
+FOO bar
+GET
+SET onlykey
+INCR h
+LPOP days 2
+LLEN days
+EXPIRE h 100
+TTL h
+PERSIST h
+TTL h
+TTL nothing
+PING
+PING hi
+ECHO "hello world"
+HDEL h a b
+EXISTS h
+SET n abc
+INCR n
+MSET a 1 b
+KEYS da*

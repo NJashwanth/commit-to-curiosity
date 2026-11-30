@@ -24,6 +24,7 @@ pub enum SessionCmd {
     Multi,
     Exec,
     Discard,
+    Info,
 }
 
 pub enum Exec {

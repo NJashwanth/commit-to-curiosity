@@ -60,8 +60,8 @@ fn pop(db: &mut Db, args: &[Vec<u8>], front: bool, name: &str) -> Value {
         None => None,
         Some(raw) => match parse_i64(raw) {
             Some(n) if n >= 0 => Some(n as usize),
-            Some(_) => return Value::error("ERR value is out of range, must be positive"),
-            None => return not_integer(),
+            // Real Redis uses this one message for negative and non-numeric counts.
+            _ => return Value::error("ERR value is out of range, must be positive"),
         },
     };
     let take = |list: &mut VecDeque<Vec<u8>>| {
@@ -239,7 +239,7 @@ mod tests {
         );
         assert_eq!(
             s.exec_strs(&["RPOP", "l", "x"]),
-            Value::error("ERR value is not an integer or out of range")
+            Value::error("ERR value is out of range, must be positive")
         );
         assert_eq!(s.exec_strs(&["LPOP", "l", "1", "2"]), arity_error("lpop"));
         assert_eq!(s.exec_strs(&["RPOP", "l", "1", "2"]), arity_error("rpop"));

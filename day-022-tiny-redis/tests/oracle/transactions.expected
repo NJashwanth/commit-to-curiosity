@@ -1,0 +1,83 @@
+OK
+QUEUED
+QUEUED
+QUEUED
+QUEUED
+OK
+2
+2
+1
+OK
+QUEUED
+OK
+
+ERR EXEC without MULTI
+
+ERR DISCARD without MULTI
+
+OK
+ERR unknown command 'FOO', with args beginning with: 
+
+QUEUED
+EXECABORT Transaction discarded because of previous errors.
+
+
+OK
+ERR MULTI calls can not be nested
+
+
+OK
+5
+b
+c
+d
+d
+e
+
+e
+
+e
+d
+
+
+ERR value is out of range, must be positive
+
+ERR value is out of range, must be positive
+
+2
+name
+Ada
+lang
+Rust
+Ada
+
+1
+2
+3
+ERR hash value is not an integer
+
+1
+name
+Ada
+visits
+3
+OK
+100000
+1
+0
+ERR invalid expire time in 'set' command
+
+ERR value is not an integer or out of range
+
+ERR syntax error
+
+ERR syntax error
+
+0
+-5
+-6
+3
+3
+6
+OK
+0

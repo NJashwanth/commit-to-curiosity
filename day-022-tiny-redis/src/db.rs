@@ -64,6 +64,7 @@ pub struct Db {
     /// When true, keys deleted by expiry are remembered so they can be logged.
     pub track_expired: bool,
     expired_log: Vec<Vec<u8>>,
+    expired_total: u64,
 }
 
 impl Db {
@@ -75,6 +76,7 @@ impl Db {
             loading: false,
             track_expired: false,
             expired_log: Vec::new(),
+            expired_total: 0,
         }
     }
 
@@ -91,6 +93,36 @@ impl Db {
         self.map.is_empty()
     }
 
+    /// How many keys expiry has deleted since startup.
+    pub fn expired_total(&self) -> u64 {
+        self.expired_total
+    }
+
+    /// A rough count of the bytes the dataset occupies: payload sizes plus a
+    /// fixed overhead per key and per element. It is an estimate, not an
+    /// allocator measurement.
+    pub fn memory_estimate(&self) -> usize {
+        const ENTRY: usize = 48;
+        const TTL: usize = 24;
+        const ELEMENT: usize = 24;
+        self.map
+            .iter()
+            .map(|(key, entry)| {
+                let payload = match &entry.obj {
+                    Object::Str(s) => s.len() + ELEMENT,
+                    Object::List(l) => l.iter().map(|e| e.len() + ELEMENT).sum::<usize>() + 32,
+                    Object::Hash(h) => {
+                        h.iter()
+                            .map(|(f, v)| f.len() + v.len() + 2 * ELEMENT)
+                            .sum::<usize>()
+                            + 64
+                    }
+                };
+                key.len() + ENTRY + payload + if entry.expire_at.is_some() { TTL } else { 0 }
+            })
+            .sum()
+    }
+
     /// Number of keys that have a TTL.
     pub fn expiring_len(&self) -> usize {
         self.expiring.len()
@@ -105,6 +137,7 @@ impl Db {
     pub fn expire_if_needed(&mut self, key: &[u8]) -> bool {
         let expired = self.map.get(key).is_some_and(|e| self.is_expired(e));
         if expired {
+            self.expired_total += 1;
             self.delete(key);
             if self.track_expired {
                 self.expired_log.push(key.to_vec());
@@ -419,6 +452,42 @@ mod tests {
         assert_eq!(dump.len(), 2);
         assert_eq!(dump[0], (b"a".to_vec(), s("1"), Some(1_100)));
         assert_eq!(dump[1], (b"b".to_vec(), s("2"), None));
+    }
+
+    #[test]
+    fn memory_estimate_grows_with_data() {
+        let (mut db, _) = db();
+        assert_eq!(db.memory_estimate(), 0);
+        db.insert(b"k".to_vec(), s("v"));
+        let one = db.memory_estimate();
+        assert!(one > 2);
+        db.insert(b"big".to_vec(), Object::Str(vec![0; 10_000]));
+        assert!(db.memory_estimate() > one + 10_000);
+        let before = db.memory_estimate();
+        db.set_expire(b"k", 5_000);
+        assert!(db.memory_estimate() > before);
+        let mut list = VecDeque::new();
+        list.push_back(vec![1; 100]);
+        db.insert(b"l".to_vec(), Object::List(list));
+        let mut hash = FieldMap::new();
+        hash.insert(vec![1; 10], vec![2; 90]);
+        db.insert(b"h".to_vec(), Object::Hash(hash));
+        db.flush();
+        assert_eq!(db.memory_estimate(), 0);
+    }
+
+    #[test]
+    fn counts_every_expired_key() {
+        let (mut db, clock) = db();
+        for k in ["a", "b", "c"] {
+            db.insert(k.into(), s("v"));
+            db.set_expire(k.as_bytes(), 1_001);
+        }
+        clock.set(2_000);
+        assert!(!db.exists(b"a"));
+        assert!(!db.exists(b"a"));
+        assert!(!db.exists(b"b"));
+        assert_eq!(db.expired_total(), 2);
     }
 
     #[test]

@@ -1,0 +1,60 @@
+OK
+hello
+
+1
+11
+11
+11
+3
+20
+21
+22
+WRONGTYPE Operation against a key holding the wrong kind of value
+
+WRONGTYPE Operation against a key holding the wrong kind of value
+
+2
+a
+1
+b
+2
+6
+hash
+list
+none
+2
+OK
+
+OK
+v3
+v3
+hello world
+
+2
+ERR unknown command 'FOO', with args beginning with: 'bar' 
+
+ERR wrong number of arguments for 'get' command
+
+ERR wrong number of arguments for 'set' command
+
+WRONGTYPE Operation against a key holding the wrong kind of value
+
+20
+21
+1
+1
+100
+1
+-1
+-2
+PONG
+hi
+hello world
+2
+0
+OK
+ERR value is not an integer or out of range
+
+ERR wrong number of arguments for 'mset' command
+
+days

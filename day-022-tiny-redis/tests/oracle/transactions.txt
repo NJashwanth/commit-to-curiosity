@@ -1,0 +1,58 @@
+MULTI
+SET a 1
+INCR a
+GET a
+INCR text
+EXEC
+MULTI
+SET b 2
+DISCARD
+GET b
+EXEC
+DISCARD
+MULTI
+FOO
+SET c 3
+EXEC
+GET c
+MULTI
+MULTI
+EXEC
+SET text abc
+RPUSH list a b c d e
+LRANGE list 1 3
+LRANGE list -2 -1
+LRANGE list 10 20
+LINDEX list -1
+LINDEX list 99
+RPOP list 2
+LPOP missing
+LPOP missing 2
+LPOP list x
+LPOP list -1
+HSET user name Ada lang Rust
+HGETALL user
+HGET user name
+HGET user nope
+HEXISTS user lang
+HLEN user
+HINCRBY user visits 3
+HINCRBY user name 1
+HDEL user lang nope
+HGETALL user
+SET e v PX 100000
+PTTL e
+EXPIRE e 0
+EXISTS e
+SET s v EX 0
+SET s v EX abc
+SET s v EX 10 PX 100
+SET s v NX XX
+EXPIRE nothing 10
+DECRBY n 5
+DECR n
+APPEND newkey abc
+STRLEN newkey
+DBSIZE
+FLUSHDB
+DBSIZE

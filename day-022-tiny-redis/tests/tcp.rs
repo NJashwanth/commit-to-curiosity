@@ -626,3 +626,28 @@ async fn concurrent_transactions_keep_an_invariant() {
     setup.write_all(&resp_cmd(&["GET", "to"])).await.unwrap();
     assert_eq!(read_reply(&mut setup).await, b"$3\r\n400\r\n");
 }
+
+#[tokio::test]
+async fn info_over_the_wire() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    let mut other = TcpStream::connect(s.addr).await.unwrap();
+    other
+        .write_all(&resp_cmd(&["SET", "a", "1"]))
+        .await
+        .unwrap();
+    read_exactly(&mut other, 5).await;
+    c.write_all(&resp_cmd(&["INFO"])).await.unwrap();
+    let raw = String::from_utf8(read_reply(&mut c).await).unwrap();
+    assert!(raw.starts_with('$'));
+    for needle in [
+        "# Server",
+        "uptime_in_seconds:",
+        "connected_clients:2",
+        "used_memory:",
+        "total_commands_processed:2",
+        "db0:keys=1,expires=0",
+    ] {
+        assert!(raw.contains(needle), "missing {needle} in {raw}");
+    }
+}

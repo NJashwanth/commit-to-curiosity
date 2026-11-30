@@ -1,6 +1,7 @@
-//! Connection commands: PING, ECHO, QUIT.
+//! Connection commands: PING, ECHO, QUIT, INFO (INFO is run by the session,
+//! which can see the server statistics).
 
-use super::{spec, Spec};
+use super::{spec, special, SessionCmd, Spec};
 use crate::db::Db;
 use crate::resp::Value;
 
@@ -8,6 +9,7 @@ pub const COMMANDS: &[Spec] = &[
     spec("ping", -1, ping),
     spec("echo", 2, echo),
     spec("quit", -1, quit),
+    special("info", -1, SessionCmd::Info),
 ];
 
 fn ping(_db: &mut Db, args: &[Vec<u8>]) -> Value {

@@ -14,6 +14,7 @@ use crate::aof::{self, Aof};
 use crate::commands::{self, Exec, Handler, SessionCmd, Spec};
 use crate::db::Db;
 use crate::expiry::active_expire_cycle;
+use crate::info::{self, Snapshot, Stats};
 use crate::pubsub::{self, PubSub};
 use crate::resp::Value;
 
@@ -22,6 +23,7 @@ pub struct Shared {
     db: Mutex<Db>,
     pubsub: Mutex<PubSub>,
     aof: Option<Arc<Aof>>,
+    stats: Stats,
     next_client_id: AtomicU64,
 }
 
@@ -41,12 +43,48 @@ impl Shared {
             db: Mutex::new(db),
             pubsub: Mutex::new(PubSub::default()),
             aof,
+            stats: Stats::new(),
             next_client_id: AtomicU64::new(1),
         })
     }
 
     pub fn aof(&self) -> Option<&Arc<Aof>> {
         self.aof.as_ref()
+    }
+
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
+    /// The text for INFO, optionally limited to one section.
+    pub fn info(&self, section: Option<&str>) -> String {
+        let db = self.db();
+        self.info_locked(&db, section)
+    }
+
+    /// Like [`Shared::info`] for a caller that already holds the database lock,
+    /// such as EXEC. The mutex is not reentrant, so locking again would deadlock.
+    fn info_locked(&self, db: &Db, section: Option<&str>) -> String {
+        let (keys, keys_with_ttl, expired_keys, used_memory) = (
+            db.len(),
+            db.expiring_len(),
+            db.expired_total(),
+            db.memory_estimate(),
+        );
+        let snapshot = Snapshot {
+            uptime_secs: self.stats.uptime().as_secs(),
+            connected_clients: self.stats.connected_clients(),
+            connections_received: self.stats.connections_received(),
+            commands_processed: self.stats.commands_processed(),
+            keys,
+            keys_with_ttl,
+            expired_keys,
+            used_memory,
+            pubsub_channels: self.pubsub().channel_count(),
+            aof_enabled: self.aof.is_some(),
+            aof_fsync: self.aof.as_ref().map_or("no", |a| a.policy().as_str()),
+        };
+        info::render(&snapshot, section)
     }
 
     /// Runs one active expiration cycle. Returns how many keys it deleted.
@@ -163,6 +201,7 @@ impl Session {
     pub fn new(shared: Arc<Shared>) -> Session {
         let id = shared.next_client_id.fetch_add(1, Ordering::Relaxed);
         let (push_tx, push_rx) = unbounded_channel();
+        shared.stats.client_connected();
         Session {
             shared,
             id,
@@ -212,6 +251,7 @@ impl Session {
         if !commands::arity_ok(spec.arity, args.len()) {
             return self.reject(commands::wrong_arity(spec.name));
         }
+        self.shared.stats.command_processed();
         if self.is_subscribed() {
             match spec.name {
                 "subscribe" | "unsubscribe" | "quit" => {}
@@ -296,6 +336,10 @@ impl Session {
                         let n = shared.pubsub().publish(&args[1], &args[2]);
                         Value::Integer(n as i64)
                     }
+                    Exec::Session(SessionCmd::Info) => {
+                        let section = args.get(1).map(|a| String::from_utf8_lossy(a).into_owned());
+                        Value::Bulk(shared.info_locked(&db, section.as_deref()).into_bytes())
+                    }
                     Exec::Session(_) => Value::error("ERR command cannot run inside a transaction"),
                 },
                 None => Value::error("ERR command cannot run inside a transaction"),
@@ -351,6 +395,12 @@ impl Session {
                 let delivered = self.shared.pubsub().publish(&args[1], &args[2]);
                 Outcome::one(Value::Integer(delivered as i64))
             }
+            SessionCmd::Info => {
+                let section = args.get(1).map(|a| String::from_utf8_lossy(a).into_owned());
+                Outcome::one(Value::Bulk(
+                    self.shared.info(section.as_deref()).into_bytes(),
+                ))
+            }
             SessionCmd::Multi => {
                 if self.transaction.is_some() {
                     return Outcome::one(Value::error("ERR MULTI calls can not be nested"));
@@ -389,6 +439,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.shared.stats.client_disconnected();
         if !self.channels.is_empty() {
             let mut ps = self.shared.pubsub();
             for channel in &self.channels {
@@ -409,8 +460,9 @@ mod tests {
     use std::sync::Arc;
 
     use crate::commands::tests::session;
+    use crate::db::Db;
     use crate::resp::Value;
-    use crate::session::Session;
+    use crate::session::{Session, Shared};
 
     fn push(channel: &str, payload: &str) -> Value {
         crate::pubsub::message_push(channel.as_bytes(), payload.as_bytes())
@@ -877,6 +929,93 @@ mod tests {
         for r in readers {
             assert!(r.join().unwrap() > 0);
         }
+    }
+
+    fn info_text(s: &mut Session, args: &[&str]) -> String {
+        let mut cmd = vec!["INFO"];
+        cmd.extend_from_slice(args);
+        match s.exec_strs(&cmd) {
+            Value::Bulk(b) => String::from_utf8(b).unwrap(),
+            other => panic!("INFO must reply with a bulk string, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn info_reports_commands_keys_and_clients() {
+        let mut s = session();
+        let text = info_text(&mut s, &[]);
+        assert!(text.contains("# Server"));
+        assert!(text.contains("connected_clients:1\r\n"));
+        assert!(text.contains("aof_enabled:0"));
+        assert!(!text.contains("db0:"));
+
+        s.exec_strs(&["SET", "a", "1"]);
+        s.exec_strs(&["SET", "b", "2", "EX", "100"]);
+        s.exec_strs(&["GET", "a"]);
+        s.exec_strs(&["BOGUS"]);
+        let mut other = Session::new(s.shared.clone());
+        let text = info_text(&mut s, &[]);
+        assert!(text.contains("db0:keys=2,expires=1"), "{text}");
+        assert!(text.contains("connected_clients:2\r\n"), "{text}");
+        // Three accepted commands plus the two INFO calls; BOGUS is not counted.
+        assert!(text.contains("total_commands_processed:5\r\n"), "{text}");
+        assert!(text.contains("total_connections_received:2\r\n"));
+        assert!(text.contains("used_memory:"));
+        drop(other.exec_strs(&["PING"]));
+        drop(other);
+        assert!(info_text(&mut s, &[]).contains("connected_clients:1\r\n"));
+    }
+
+    #[test]
+    fn info_sections_and_arity() {
+        let mut s = session();
+        let clients = info_text(&mut s, &["clients"]);
+        assert!(clients.starts_with("# Clients"));
+        assert!(!clients.contains("# Memory"));
+        assert_eq!(info_text(&mut s, &["nosuchsection"]), "");
+        assert!(info_text(&mut s, &["all"]).contains("# Keyspace"));
+    }
+
+    #[test]
+    fn info_counts_expired_keys_and_channels() {
+        let (mut s, clock) = crate::commands::tests::session_with_clock();
+        s.exec_strs(&["SET", "t", "v", "PX", "10"]);
+        clock.advance(100);
+        s.exec_strs(&["GET", "t"]);
+        let mut sub = Session::new(s.shared.clone());
+        sub.exec_strs(&["SUBSCRIBE", "news"]);
+        let text = info_text(&mut s, &["stats"]);
+        assert!(text.contains("expired_keys:1"), "{text}");
+        assert!(text.contains("pubsub_channels:1"), "{text}");
+    }
+
+    #[test]
+    fn info_works_inside_a_transaction_and_is_blocked_while_subscribed() {
+        let mut s = session();
+        s.exec_strs(&["MULTI"]);
+        assert_eq!(
+            s.exec_strs(&["INFO", "clients"]),
+            Value::Simple("QUEUED".into())
+        );
+        let Value::Array(replies) = s.exec_strs(&["EXEC"]) else {
+            panic!("EXEC must return an array");
+        };
+        assert!(matches!(&replies[0], Value::Bulk(b) if b.starts_with(b"# Clients")));
+        s.exec_strs(&["SUBSCRIBE", "c"]);
+        assert!(s.exec_strs(&["INFO"]).is_error());
+    }
+
+    #[test]
+    fn info_reports_the_aof_when_enabled() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let clock = crate::expiry::ManualClock::new(1);
+        let aof = crate::aof::Aof::open(&dir.path().join("a.aof"), crate::aof::FsyncPolicy::Always)
+            .unwrap();
+        let shared = Shared::with_aof(Db::new(Arc::new(clock)), Arc::new(aof));
+        let mut s = Session::new(shared);
+        let text = info_text(&mut s, &["persistence"]);
+        assert!(text.contains("aof_enabled:1"));
+        assert!(text.contains("aof_fsync:always"));
     }
 
     #[test]
