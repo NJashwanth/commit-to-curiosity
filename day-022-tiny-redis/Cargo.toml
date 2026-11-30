@@ -19,6 +19,7 @@ path = "src/main.rs"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
 bytes = "1"
 indexmap = "2"
+rand = "0.8"
 
 [profile.release]
 lto = true

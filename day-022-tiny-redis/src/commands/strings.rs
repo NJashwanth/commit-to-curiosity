@@ -1,6 +1,7 @@
-//! String commands: GET, SET, DEL, EXISTS, INCR, DECR, INCRBY, DECRBY, MGET,
+//! String commands (SET also handles the expiry options): GET, SET, DEL, EXISTS, INCR, DECR, INCRBY, DECRBY, MGET,
 //! MSET, APPEND, STRLEN.
 
+use super::keys::deadline_ms;
 use super::{not_integer, parse_i64, spec, syntax_error, wrong_arity, Spec};
 use crate::db::{Db, Object};
 use crate::resp::Value;
@@ -28,16 +29,43 @@ fn get(db: &mut Db, args: &[Vec<u8>]) -> Value {
     }
 }
 
-/// SET key value [NX | XX]
+/// SET key value [NX | XX] [EX seconds | PX milliseconds | EXAT unix-seconds | PXAT unix-ms]
 fn set(db: &mut Db, args: &[Vec<u8>]) -> Value {
     let (mut nx, mut xx) = (false, false);
-    for opt in &args[3..] {
-        if opt.eq_ignore_ascii_case(b"NX") {
-            nx = true;
-        } else if opt.eq_ignore_ascii_case(b"XX") {
-            xx = true;
-        } else {
+    let mut deadline: Option<i64> = None;
+    let now = db.now_ms();
+    let mut i = 3;
+    while i < args.len() {
+        let opt = args[i].to_ascii_uppercase();
+        i += 1;
+        let (unit_ms, relative) = match opt.as_slice() {
+            b"NX" => {
+                nx = true;
+                continue;
+            }
+            b"XX" => {
+                xx = true;
+                continue;
+            }
+            b"EX" => (1000, true),
+            b"PX" => (1, true),
+            b"EXAT" => (1000, false),
+            b"PXAT" => (1, false),
+            _ => return syntax_error(),
+        };
+        if deadline.is_some() {
             return syntax_error();
+        }
+        let Some(raw) = args.get(i) else {
+            return syntax_error();
+        };
+        i += 1;
+        let Some(amount) = parse_i64(raw) else {
+            return not_integer();
+        };
+        match deadline_ms(amount, unit_ms, relative, now) {
+            Some(when) if amount > 0 => deadline = Some(when),
+            _ => return Value::error("ERR invalid expire time in 'set' command"),
         }
     }
     if nx && xx {
@@ -47,7 +75,17 @@ fn set(db: &mut Db, args: &[Vec<u8>]) -> Value {
     if (nx && exists) || (xx && !exists) {
         return Value::Null;
     }
-    db.insert(args[1].clone(), Object::Str(args[2].clone()));
+    match deadline {
+        // An absolute deadline already in the past stores nothing.
+        Some(when) if when <= now as i64 && !db.loading => {
+            db.remove(&args[1]);
+        }
+        Some(when) => {
+            db.insert(args[1].clone(), Object::Str(args[2].clone()));
+            db.set_expire(&args[1], when as u64);
+        }
+        None => db.insert(args[1].clone(), Object::Str(args[2].clone())),
+    }
     Value::ok()
 }
 
@@ -161,7 +199,7 @@ fn strlen(db: &mut Db, args: &[Vec<u8>]) -> Value {
 mod tests {
     use std::collections::VecDeque;
 
-    use crate::commands::tests::session;
+    use crate::commands::tests::{session, session_with_clock};
     use crate::db::{wrongtype, Object};
     use crate::resp::Value;
     use crate::session::Session;
@@ -227,6 +265,114 @@ mod tests {
         let syntax = Value::error("ERR syntax error");
         assert_eq!(s.exec_strs(&["SET", "k", "v", "NX", "XX"]), syntax);
         assert_eq!(s.exec_strs(&["SET", "k", "v", "BOGUS"]), syntax);
+        assert_eq!(s.exec_strs(&["GET", "k"]), Value::Null);
+    }
+
+    #[test]
+    fn set_ex_and_px_set_a_deadline() {
+        let (mut s, clock) = session_with_clock();
+        assert_eq!(s.exec_strs(&["SET", "a", "1", "EX", "60"]), Value::ok());
+        assert_eq!(s.exec_strs(&["SET", "b", "1", "px", "1500"]), Value::ok());
+        assert_eq!(s.exec_strs(&["TTL", "a"]), int(60));
+        assert_eq!(s.exec_strs(&["PTTL", "a"]), int(60_000));
+        assert_eq!(s.exec_strs(&["PTTL", "b"]), int(1_500));
+        clock.advance(1_500);
+        assert_eq!(s.exec_strs(&["GET", "b"]), bulk("1"));
+        clock.advance(1);
+        assert_eq!(s.exec_strs(&["GET", "b"]), Value::Null);
+        assert_eq!(s.exec_strs(&["GET", "a"]), bulk("1"));
+        assert_eq!(s.exec_strs(&["PTTL", "a"]), int(58_499));
+        clock.advance(58_500);
+        assert_eq!(s.exec_strs(&["GET", "a"]), Value::Null);
+    }
+
+    #[test]
+    fn set_exat_and_pxat_use_absolute_times() {
+        // The clock starts at 1,000,000 ms.
+        let (mut s, _) = session_with_clock();
+        assert_eq!(s.exec_strs(&["SET", "a", "1", "EXAT", "1090"]), Value::ok());
+        assert_eq!(s.exec_strs(&["PTTL", "a"]), int(90_000));
+        assert_eq!(
+            s.exec_strs(&["SET", "b", "1", "PXAT", "1000250"]),
+            Value::ok()
+        );
+        assert_eq!(s.exec_strs(&["PTTL", "b"]), int(250));
+    }
+
+    #[test]
+    fn set_with_deadline_in_the_past_stores_nothing() {
+        let (mut s, _) = session_with_clock();
+        s.exec_strs(&["SET", "k", "old"]);
+        assert_eq!(s.exec_strs(&["SET", "k", "new", "PXAT", "5"]), Value::ok());
+        assert_eq!(s.exec_strs(&["EXISTS", "k"]), int(0));
+    }
+
+    #[test]
+    fn plain_set_clears_an_earlier_ttl() {
+        let (mut s, clock) = session_with_clock();
+        s.exec_strs(&["SET", "k", "1", "EX", "5"]);
+        s.exec_strs(&["SET", "k", "2"]);
+        assert_eq!(s.exec_strs(&["TTL", "k"]), int(-1));
+        clock.advance(10_000);
+        assert_eq!(s.exec_strs(&["GET", "k"]), bulk("2"));
+    }
+
+    #[test]
+    fn set_combines_nx_xx_with_expiry() {
+        let (mut s, clock) = session_with_clock();
+        assert_eq!(
+            s.exec_strs(&["SET", "k", "1", "NX", "PX", "100"]),
+            Value::ok()
+        );
+        assert_eq!(
+            s.exec_strs(&["SET", "k", "2", "NX", "PX", "100"]),
+            Value::Null
+        );
+        assert_eq!(s.exec_strs(&["PTTL", "k"]), int(100));
+        assert_eq!(
+            s.exec_strs(&["SET", "k", "3", "XX", "EX", "10"]),
+            Value::ok()
+        );
+        assert_eq!(s.exec_strs(&["PTTL", "k"]), int(10_000));
+        clock.advance(10_001);
+        // Expired, so XX fails and NX succeeds.
+        assert_eq!(s.exec_strs(&["SET", "k", "4", "XX"]), Value::Null);
+        assert_eq!(s.exec_strs(&["SET", "k", "5", "NX"]), Value::ok());
+    }
+
+    #[test]
+    fn failed_conditional_set_keeps_the_old_ttl() {
+        let (mut s, _) = session_with_clock();
+        s.exec_strs(&["SET", "k", "1", "EX", "100"]);
+        assert_eq!(
+            s.exec_strs(&["SET", "k", "2", "NX", "EX", "5"]),
+            Value::Null
+        );
+        assert_eq!(s.exec_strs(&["TTL", "k"]), int(100));
+        assert_eq!(s.exec_strs(&["GET", "k"]), bulk("1"));
+    }
+
+    #[test]
+    fn set_expiry_option_errors() {
+        let mut s = session();
+        let syntax = Value::error("ERR syntax error");
+        let invalid = Value::error("ERR invalid expire time in 'set' command");
+        assert_eq!(s.exec_strs(&["SET", "k", "v", "EX"]), syntax);
+        assert_eq!(
+            s.exec_strs(&["SET", "k", "v", "EX", "10", "PX", "10"]),
+            syntax
+        );
+        assert_eq!(
+            s.exec_strs(&["SET", "k", "v", "EX", "10", "EX", "20"]),
+            syntax
+        );
+        assert_eq!(s.exec_strs(&["SET", "k", "v", "EX", "abc"]), not_an_int());
+        assert_eq!(s.exec_strs(&["SET", "k", "v", "EX", "0"]), invalid);
+        assert_eq!(s.exec_strs(&["SET", "k", "v", "PX", "-5"]), invalid);
+        assert_eq!(
+            s.exec_strs(&["SET", "k", "v", "EX", &i64::MAX.to_string()]),
+            invalid
+        );
         assert_eq!(s.exec_strs(&["GET", "k"]), Value::Null);
     }
 

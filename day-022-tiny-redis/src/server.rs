@@ -12,10 +12,13 @@ use tokio::task::JoinSet;
 
 use crate::connection;
 use crate::db::Db;
+use crate::expiry::{self, Clock, SystemClock};
 use crate::session::Shared;
 
 /// How long shutdown waits for connections to finish before aborting them.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Redis runs its active expiry cycle 10 times a second by default.
+const SWEEP_PERIOD: Duration = Duration::from_millis(100);
 
 /// Runtime configuration, normally built from command line flags.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,11 +74,21 @@ pub struct Server {
 
 impl Server {
     pub async fn bind(config: &Config) -> io::Result<Server> {
+        Server::bind_with_clock(config, Arc::new(SystemClock)).await
+    }
+
+    /// Like [`Server::bind`] with a custom time source, for tests.
+    pub async fn bind_with_clock(config: &Config, clock: Arc<dyn Clock>) -> io::Result<Server> {
         let listener = TcpListener::bind((config.bind.as_str(), config.port)).await?;
         Ok(Server {
             listener,
-            shared: Shared::new(Db::new()),
+            shared: Shared::new(Db::new(clock)),
         })
+    }
+
+    /// The state shared by all connections.
+    pub fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -87,6 +100,11 @@ impl Server {
     pub async fn run(self, shutdown: impl Future<Output = ()>) -> io::Result<()> {
         let (stop_tx, stop_rx) = watch::channel(false);
         let mut connections = JoinSet::new();
+        let sweeper = tokio::spawn(expiry::sweeper(
+            self.shared.clone(),
+            stop_rx.clone(),
+            SWEEP_PERIOD,
+        ));
         tokio::pin!(shutdown);
 
         loop {
@@ -107,6 +125,7 @@ impl Server {
         }
 
         let _ = stop_tx.send(true);
+        let _ = sweeper.await;
         let drain = async { while connections.join_next().await.is_some() {} };
         if tokio::time::timeout(DRAIN_TIMEOUT, drain).await.is_err() {
             connections.abort_all();

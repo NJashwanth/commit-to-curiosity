@@ -280,3 +280,56 @@ async fn concurrent_increments_are_not_lost() {
     c.write_all(&resp_cmd(&["GET", "hits"])).await.unwrap();
     assert_eq!(read_exactly(&mut c, 10).await, b"$4\r\n1000\r\n");
 }
+
+#[tokio::test]
+async fn keys_expire_over_the_wire() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    c.write_all(&resp_cmd(&["SET", "temp", "v", "PX", "60"]))
+        .await
+        .unwrap();
+    assert_eq!(read_exactly(&mut c, 5).await, b"+OK\r\n");
+    c.write_all(&resp_cmd(&["GET", "temp"])).await.unwrap();
+    assert_eq!(read_exactly(&mut c, 7).await, b"$1\r\nv\r\n");
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    c.write_all(&resp_cmd(&["GET", "temp"])).await.unwrap();
+    assert_eq!(read_exactly(&mut c, 5).await, b"$-1\r\n");
+}
+
+#[tokio::test]
+async fn background_sweep_reclaims_keys_nobody_reads() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    let mut batch = Vec::new();
+    for i in 0..50 {
+        batch.extend_from_slice(&resp_cmd(&["SET", &format!("k{i}"), "v", "PX", "30"]));
+    }
+    batch.extend_from_slice(&resp_cmd(&["SET", "keeper", "v"]));
+    c.write_all(&batch).await.unwrap();
+    read_exactly(&mut c, 5 * 51).await;
+
+    // DBSIZE counts stored keys without touching them, so it only drops once
+    // the sweeper has deleted the expired ones.
+    let mut size = String::new();
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        c.write_all(&resp_cmd(&["DBSIZE"])).await.unwrap();
+        size = read_line(&mut c).await;
+        if size == ":1" {
+            break;
+        }
+    }
+    assert_eq!(size, ":1");
+}
+
+async fn read_line(stream: &mut TcpStream) -> String {
+    let mut line = Vec::new();
+    loop {
+        let b = read_exactly(stream, 1).await[0];
+        if b == b'\n' {
+            break;
+        }
+        line.push(b);
+    }
+    String::from_utf8(line).unwrap().trim_end().to_string()
+}

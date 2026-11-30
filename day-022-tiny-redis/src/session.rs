@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::commands;
 use crate::db::Db;
+use crate::expiry::active_expire_cycle;
 use crate::resp::Value;
 
 /// State shared by every connection.
@@ -18,6 +19,12 @@ pub struct Shared {
 impl Shared {
     pub fn new(db: Db) -> Arc<Shared> {
         Arc::new(Shared { db: Mutex::new(db) })
+    }
+
+    /// Runs one active expiration cycle. Returns how many keys it deleted.
+    pub fn sweep_expired(&self) -> usize {
+        let mut db = self.db();
+        active_expire_cycle(&mut db, &mut rand::thread_rng())
     }
 
     /// Locks the database. A panic in another connection must not take the

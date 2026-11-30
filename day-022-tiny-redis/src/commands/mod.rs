@@ -1,6 +1,7 @@
 //! Command table and dispatch.
 
 pub mod conn;
+pub mod keys;
 pub mod strings;
 
 use crate::db::Db;
@@ -25,7 +26,7 @@ const fn spec(name: &'static str, arity: i32, handler: Handler) -> Spec {
     }
 }
 
-static TABLE: &[&[Spec]] = &[conn::COMMANDS, strings::COMMANDS];
+static TABLE: &[&[Spec]] = &[conn::COMMANDS, strings::COMMANDS, keys::COMMANDS];
 
 pub fn lookup(name: &[u8]) -> Option<&'static Spec> {
     let name = name.to_ascii_lowercase();
@@ -82,11 +83,21 @@ pub fn parse_i64(bytes: &[u8]) -> Option<i64> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::Arc;
+
     use super::*;
+    use crate::expiry::ManualClock;
     use crate::session::{Session, Shared};
 
     pub fn session() -> Session {
-        Session::new(Shared::new(Db::new()))
+        session_with_clock().0
+    }
+
+    /// A session whose clock starts at 1,000,000 ms and only moves on demand.
+    pub fn session_with_clock() -> (Session, ManualClock) {
+        let clock = ManualClock::new(1_000_000);
+        let shared = Shared::new(Db::new(Arc::new(clock.clone())));
+        (Session::new(shared), clock)
     }
 
     #[test]
