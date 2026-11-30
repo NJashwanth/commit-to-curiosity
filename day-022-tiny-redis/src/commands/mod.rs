@@ -5,6 +5,7 @@ pub mod hashes;
 pub mod keys;
 pub mod lists;
 pub mod strings;
+pub mod transaction;
 
 use crate::db::Db;
 use crate::pubsub;
@@ -20,6 +21,9 @@ pub enum SessionCmd {
     Subscribe,
     Unsubscribe,
     Publish,
+    Multi,
+    Exec,
+    Discard,
 }
 
 pub enum Exec {
@@ -59,6 +63,7 @@ static TABLE: &[&[Spec]] = &[
     lists::COMMANDS,
     hashes::COMMANDS,
     pubsub::COMMANDS,
+    transaction::COMMANDS,
 ];
 
 pub fn lookup(name: &[u8]) -> Option<&'static Spec> {

@@ -66,6 +66,14 @@ impl Outcome {
     }
 }
 
+/// Commands queued between MULTI and EXEC.
+#[derive(Default)]
+struct Transaction {
+    queue: Vec<Vec<Vec<u8>>>,
+    /// Set when a command was rejected while queueing; EXEC then refuses to run.
+    dirty: bool,
+}
+
 pub struct Session {
     shared: Arc<Shared>,
     id: u64,
@@ -73,6 +81,8 @@ pub struct Session {
     push_rx: Option<UnboundedReceiver<Value>>,
     /// Channels this client is subscribed to.
     channels: BTreeSet<Vec<u8>>,
+    /// Present between MULTI and EXEC or DISCARD.
+    transaction: Option<Transaction>,
 }
 
 impl Session {
@@ -85,6 +95,7 @@ impl Session {
             push_tx,
             push_rx: Some(push_rx),
             channels: BTreeSet::new(),
+            transaction: None,
         }
     }
 
@@ -106,6 +117,11 @@ impl Session {
         out
     }
 
+    /// True between MULTI and EXEC or DISCARD.
+    pub fn in_transaction(&self) -> bool {
+        self.transaction.is_some()
+    }
+
     /// True while the client has at least one channel subscription.
     pub fn is_subscribed(&self) -> bool {
         !self.channels.is_empty()
@@ -117,10 +133,10 @@ impl Session {
             return Outcome::default();
         };
         let Some(spec) = commands::lookup(name) else {
-            return Outcome::one(commands::unknown_command(args));
+            return self.reject(commands::unknown_command(args));
         };
         if !commands::arity_ok(spec.arity, args.len()) {
-            return Outcome::one(commands::wrong_arity(spec.name));
+            return self.reject(commands::wrong_arity(spec.name));
         }
         if self.is_subscribed() {
             match spec.name {
@@ -133,6 +149,26 @@ impl Session {
                 }
             }
         }
+        if let Some(tx) = self.transaction.as_mut() {
+            let control = matches!(
+                spec.exec,
+                Exec::Session(SessionCmd::Multi | SessionCmd::Exec | SessionCmd::Discard)
+            );
+            if !control {
+                if matches!(
+                    spec.exec,
+                    Exec::Session(SessionCmd::Subscribe | SessionCmd::Unsubscribe)
+                ) {
+                    tx.dirty = true;
+                    return Outcome::one(Value::error(format!(
+                        "ERR Command not allowed inside a transaction: '{}'",
+                        spec.name
+                    )));
+                }
+                tx.queue.push(args.to_vec());
+                return Outcome::one(Value::Simple("QUEUED".to_string()));
+            }
+        }
         match spec.exec {
             Exec::Db(handler) => {
                 let value = handler(&mut self.shared.db(), args);
@@ -143,6 +179,46 @@ impl Session {
             }
             Exec::Session(cmd) => self.run_session_cmd(cmd, args),
         }
+    }
+
+    /// An error found while queueing poisons the open transaction.
+    fn reject(&mut self, error: Value) -> Outcome {
+        if let Some(tx) = self.transaction.as_mut() {
+            tx.dirty = true;
+        }
+        Outcome::one(error)
+    }
+
+    /// EXEC: runs every queued command in one uninterrupted step.
+    ///
+    /// The database lock is held from the first command to the last, so no
+    /// other client can observe or change anything half way through. There is
+    /// no rollback: a command that fails reports its error in its own slot and
+    /// the rest still run, exactly like Redis.
+    fn run_exec(&mut self) -> Outcome {
+        let Some(tx) = self.transaction.take() else {
+            return Outcome::one(Value::error("ERR EXEC without MULTI"));
+        };
+        if tx.dirty {
+            return Outcome::one(Value::error(
+                "EXECABORT Transaction discarded because of previous errors.",
+            ));
+        }
+        let shared = self.shared.clone();
+        let mut db = shared.db();
+        let replies = tx
+            .queue
+            .iter()
+            .map(|args| match commands::lookup(&args[0]).map(|s| &s.exec) {
+                Some(Exec::Db(handler)) => handler(&mut db, args),
+                Some(Exec::Session(SessionCmd::Publish)) => {
+                    let n = shared.pubsub().publish(&args[1], &args[2]);
+                    Value::Integer(n as i64)
+                }
+                _ => Value::error("ERR command cannot run inside a transaction"),
+            })
+            .collect();
+        Outcome::one(Value::Array(replies))
     }
 
     fn run_session_cmd(&mut self, cmd: SessionCmd, args: &[Vec<u8>]) -> Outcome {
@@ -191,6 +267,18 @@ impl Session {
                 let delivered = self.shared.pubsub().publish(&args[1], &args[2]);
                 Outcome::one(Value::Integer(delivered as i64))
             }
+            SessionCmd::Multi => {
+                if self.transaction.is_some() {
+                    return Outcome::one(Value::error("ERR MULTI calls can not be nested"));
+                }
+                self.transaction = Some(Transaction::default());
+                Outcome::one(Value::ok())
+            }
+            SessionCmd::Exec => self.run_exec(),
+            SessionCmd::Discard => match self.transaction.take() {
+                Some(_) => Outcome::one(Value::ok()),
+                None => Outcome::one(Value::error("ERR DISCARD without MULTI")),
+            },
         }
     }
 
@@ -234,6 +322,8 @@ fn subscribed_ping(args: &[Vec<u8>]) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use crate::commands::tests::session;
     use crate::resp::Value;
     use crate::session::Session;
@@ -475,6 +565,234 @@ mod tests {
                 Value::Bulk(vec![0, 13, 10, 255])
             ])]
         );
+    }
+
+    fn queued() -> Value {
+        Value::Simple("QUEUED".into())
+    }
+
+    fn int(n: i64) -> Value {
+        Value::Integer(n)
+    }
+
+    #[test]
+    fn commands_are_queued_until_exec() {
+        let mut s = session();
+        let mut other = Session::new(s.shared.clone());
+        assert_eq!(s.exec_strs(&["MULTI"]), Value::ok());
+        assert!(s.in_transaction());
+        assert_eq!(s.exec_strs(&["SET", "a", "1"]), queued());
+        assert_eq!(s.exec_strs(&["INCR", "a"]), queued());
+        assert_eq!(s.exec_strs(&["GET", "a"]), queued());
+        // Nothing has run yet, as another client can confirm.
+        assert_eq!(other.exec_strs(&["GET", "a"]), Value::Null);
+        assert_eq!(
+            s.exec_strs(&["EXEC"]),
+            Value::Array(vec![Value::ok(), int(2), Value::bulk("2")])
+        );
+        assert!(!s.in_transaction());
+        assert_eq!(other.exec_strs(&["GET", "a"]), Value::bulk("2"));
+    }
+
+    #[test]
+    fn exec_of_empty_transaction_is_an_empty_array() {
+        let mut s = session();
+        s.exec_strs(&["MULTI"]);
+        assert_eq!(s.exec_strs(&["EXEC"]), Value::Array(vec![]));
+    }
+
+    #[test]
+    fn discard_drops_the_queue() {
+        let mut s = session();
+        s.exec_strs(&["MULTI"]);
+        s.exec_strs(&["SET", "a", "1"]);
+        s.exec_strs(&["SET", "b", "2"]);
+        assert_eq!(s.exec_strs(&["DISCARD"]), Value::ok());
+        assert!(!s.in_transaction());
+        assert_eq!(s.exec_strs(&["EXISTS", "a", "b"]), int(0));
+        assert_eq!(
+            s.exec_strs(&["EXEC"]),
+            Value::error("ERR EXEC without MULTI")
+        );
+        // A fresh transaction starts with an empty queue.
+        s.exec_strs(&["MULTI"]);
+        assert_eq!(s.exec_strs(&["EXEC"]), Value::Array(vec![]));
+    }
+
+    #[test]
+    fn exec_and_discard_without_multi() {
+        let mut s = session();
+        assert_eq!(
+            s.exec_strs(&["EXEC"]),
+            Value::error("ERR EXEC without MULTI")
+        );
+        assert_eq!(
+            s.exec_strs(&["DISCARD"]),
+            Value::error("ERR DISCARD without MULTI")
+        );
+    }
+
+    #[test]
+    fn multi_cannot_be_nested_but_the_transaction_survives() {
+        let mut s = session();
+        s.exec_strs(&["MULTI"]);
+        s.exec_strs(&["SET", "a", "1"]);
+        assert_eq!(
+            s.exec_strs(&["MULTI"]),
+            Value::error("ERR MULTI calls can not be nested")
+        );
+        assert_eq!(s.exec_strs(&["EXEC"]), Value::Array(vec![Value::ok()]));
+    }
+
+    #[test]
+    fn errors_inside_exec_are_reported_per_command() {
+        let mut s = session();
+        s.exec_strs(&["SET", "text", "abc"]);
+        s.exec_strs(&["RPUSH", "list", "x"]);
+        s.exec_strs(&["MULTI"]);
+        for cmd in [
+            vec!["SET", "a", "1"],
+            vec!["INCR", "text"],
+            vec!["GET", "list"],
+            vec!["INCR", "a"],
+            vec!["LPUSH", "text", "y"],
+        ] {
+            assert_eq!(s.exec_strs(&cmd), queued());
+        }
+        let Value::Array(replies) = s.exec_strs(&["EXEC"]) else {
+            panic!("EXEC must return an array");
+        };
+        assert_eq!(replies.len(), 5);
+        assert_eq!(replies[0], Value::ok());
+        assert_eq!(
+            replies[1],
+            Value::error("ERR value is not an integer or out of range")
+        );
+        assert_eq!(replies[2], crate::db::wrongtype());
+        assert_eq!(replies[3], int(2));
+        assert_eq!(replies[4], crate::db::wrongtype());
+        // There is no rollback: the commands that worked took effect.
+        assert_eq!(s.exec_strs(&["GET", "a"]), Value::bulk("2"));
+    }
+
+    #[test]
+    fn unknown_command_while_queueing_aborts_exec() {
+        let mut s = session();
+        s.exec_strs(&["MULTI"]);
+        assert_eq!(s.exec_strs(&["SET", "a", "1"]), queued());
+        assert!(
+            matches!(s.exec_strs(&["BOGUS"]), Value::Error(m) if m.contains("unknown command"))
+        );
+        assert_eq!(s.exec_strs(&["SET", "b", "2"]), queued());
+        assert_eq!(
+            s.exec_strs(&["EXEC"]),
+            Value::error("EXECABORT Transaction discarded because of previous errors.")
+        );
+        assert!(!s.in_transaction());
+        assert_eq!(s.exec_strs(&["EXISTS", "a", "b"]), int(0));
+    }
+
+    #[test]
+    fn wrong_arity_while_queueing_aborts_exec() {
+        let mut s = session();
+        s.exec_strs(&["MULTI"]);
+        assert_eq!(
+            s.exec_strs(&["GET"]),
+            Value::error("ERR wrong number of arguments for 'get' command")
+        );
+        assert_eq!(
+            s.exec_strs(&["EXEC"]),
+            Value::error("EXECABORT Transaction discarded because of previous errors.")
+        );
+    }
+
+    #[test]
+    fn discard_clears_a_poisoned_transaction() {
+        let mut s = session();
+        s.exec_strs(&["MULTI"]);
+        s.exec_strs(&["BOGUS"]);
+        assert_eq!(s.exec_strs(&["DISCARD"]), Value::ok());
+        s.exec_strs(&["MULTI"]);
+        s.exec_strs(&["SET", "ok", "1"]);
+        assert_eq!(s.exec_strs(&["EXEC"]), Value::Array(vec![Value::ok()]));
+    }
+
+    #[test]
+    fn transactions_are_per_session() {
+        let mut a = session();
+        let mut b = Session::new(a.shared.clone());
+        a.exec_strs(&["MULTI"]);
+        assert_eq!(b.exec_strs(&["SET", "k", "v"]), Value::ok());
+        assert!(!b.in_transaction());
+        assert_eq!(a.exec_strs(&["SET", "k", "queued"]), queued());
+        assert_eq!(b.exec_strs(&["GET", "k"]), Value::bulk("v"));
+    }
+
+    #[test]
+    fn publish_works_inside_a_transaction_but_subscribe_does_not() {
+        let mut publisher = session();
+        let mut sub = Session::new(publisher.shared.clone());
+        sub.exec_strs(&["SUBSCRIBE", "ch"]);
+        publisher.exec_strs(&["MULTI"]);
+        assert_eq!(publisher.exec_strs(&["PUBLISH", "ch", "in tx"]), queued());
+        assert!(publisher.exec_strs(&["SUBSCRIBE", "x"]).is_error());
+        assert!(publisher.exec_strs(&["UNSUBSCRIBE", "x"]).is_error());
+        assert_eq!(
+            publisher.exec_strs(&["EXEC"]),
+            Value::error("EXECABORT Transaction discarded because of previous errors.")
+        );
+        publisher.exec_strs(&["MULTI"]);
+        publisher.exec_strs(&["PUBLISH", "ch", "in tx"]);
+        assert_eq!(publisher.exec_strs(&["EXEC"]), Value::Array(vec![int(1)]));
+        assert_eq!(sub.drain_pushes(), vec![push("ch", "in tx")]);
+    }
+
+    #[test]
+    fn multi_exec_discard_arity() {
+        let mut s = session();
+        for name in ["MULTI", "EXEC", "DISCARD"] {
+            assert_eq!(
+                s.exec_strs(&[name, "extra"]),
+                Value::error(format!(
+                    "ERR wrong number of arguments for '{}' command",
+                    name.to_lowercase()
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn exec_is_atomic_against_concurrent_readers() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut writer = session();
+        let done = Arc::new(AtomicBool::new(false));
+        let mut readers = Vec::new();
+        for _ in 0..3 {
+            let mut reader = Session::new(writer.shared.clone());
+            let done = done.clone();
+            readers.push(std::thread::spawn(move || {
+                let mut checked = 0u32;
+                while !done.load(Ordering::Relaxed) {
+                    // MGET is one command, so it sees a consistent snapshot.
+                    if let Value::Array(v) = reader.exec_strs(&["MGET", "a", "b"]) {
+                        assert_eq!(v[0], v[1], "saw half of a transaction");
+                        checked += 1;
+                    }
+                }
+                checked
+            }));
+        }
+        for i in 0..2000 {
+            let n = i.to_string();
+            writer.exec_strs(&["MULTI"]);
+            writer.exec_strs(&["SET", "a", &n]);
+            writer.exec_strs(&["SET", "b", &n]);
+            writer.exec_strs(&["EXEC"]);
+        }
+        done.store(true, Ordering::Relaxed);
+        for r in readers {
+            assert!(r.join().unwrap() > 0);
+        }
     }
 
     #[test]

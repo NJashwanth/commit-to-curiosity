@@ -528,3 +528,101 @@ async fn messages_published_while_pipelining_are_not_lost() {
         assert_eq!(msg, want.as_bytes());
     }
 }
+
+#[tokio::test]
+async fn multi_exec_over_tcp() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    let mut batch = Vec::new();
+    for cmd in [
+        &["MULTI"][..],
+        &["SET", "a", "1"],
+        &["INCR", "a"],
+        &["INCR", "text-is-not-a-number"],
+        &["GET", "a"],
+        &["EXEC"],
+    ] {
+        batch.extend_from_slice(&resp_cmd(cmd));
+    }
+    c.write_all(&batch).await.unwrap();
+    let want: &[u8] = b"+OK\r\n+QUEUED\r\n+QUEUED\r\n+QUEUED\r\n+QUEUED\r\n\
+*4\r\n+OK\r\n:2\r\n:1\r\n$1\r\n2\r\n";
+    assert_eq!(read_exactly(&mut c, want.len()).await, want);
+}
+
+#[tokio::test]
+async fn discard_over_tcp() {
+    let s = start().await;
+    let mut c = TcpStream::connect(s.addr).await.unwrap();
+    let mut batch = Vec::new();
+    for cmd in [
+        &["MULTI"][..],
+        &["SET", "a", "1"],
+        &["DISCARD"],
+        &["GET", "a"],
+    ] {
+        batch.extend_from_slice(&resp_cmd(cmd));
+    }
+    c.write_all(&batch).await.unwrap();
+    let want: &[u8] = b"+OK\r\n+QUEUED\r\n+OK\r\n$-1\r\n";
+    assert_eq!(read_exactly(&mut c, want.len()).await, want);
+}
+
+#[tokio::test]
+async fn concurrent_transactions_keep_an_invariant() {
+    // Each transaction moves one unit from "from" to "to", so the sum is
+    // constant. A reader doing MGET must never see it differ from 1000.
+    let s = start().await;
+    let mut setup = TcpStream::connect(s.addr).await.unwrap();
+    setup
+        .write_all(&resp_cmd(&["MSET", "from", "1000", "to", "0"]))
+        .await
+        .unwrap();
+    read_exactly(&mut setup, 5).await;
+
+    let mut movers = Vec::new();
+    for _ in 0..4 {
+        let addr = s.addr;
+        movers.push(tokio::spawn(async move {
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            for _ in 0..100 {
+                let mut batch = Vec::new();
+                for cmd in [
+                    &["MULTI"][..],
+                    &["DECR", "from"],
+                    &["INCR", "to"],
+                    &["EXEC"],
+                ] {
+                    batch.extend_from_slice(&resp_cmd(cmd));
+                }
+                c.write_all(&batch).await.unwrap();
+                let want_len = b"+OK\r\n+QUEUED\r\n+QUEUED\r\n".len();
+                read_exactly(&mut c, want_len).await;
+                let reply = read_reply(&mut c).await;
+                assert!(reply.starts_with(b"*2\r\n"));
+            }
+        }));
+    }
+    let watcher_addr = s.addr;
+    let watcher = tokio::spawn(async move {
+        let mut c = TcpStream::connect(watcher_addr).await.unwrap();
+        for _ in 0..200 {
+            c.write_all(&resp_cmd(&["MGET", "from", "to"]))
+                .await
+                .unwrap();
+            let raw = String::from_utf8(read_reply(&mut c).await).unwrap();
+            let nums: Vec<i64> = raw
+                .lines()
+                .filter(|l| !l.starts_with(['*', '$']))
+                .map(|l| l.parse().unwrap())
+                .collect();
+            assert_eq!(nums.iter().sum::<i64>(), 1000, "saw {raw:?}");
+        }
+    });
+    for m in movers {
+        m.await.unwrap();
+    }
+    watcher.await.unwrap();
+    setup.write_all(&resp_cmd(&["GET", "to"])).await.unwrap();
+    assert_eq!(read_reply(&mut setup).await, b"$3\r\n400\r\n");
+}
