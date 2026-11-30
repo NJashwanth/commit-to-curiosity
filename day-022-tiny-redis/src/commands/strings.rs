@@ -2,22 +2,22 @@
 //! MSET, APPEND, STRLEN.
 
 use super::keys::deadline_ms;
-use super::{not_integer, parse_i64, spec, syntax_error, wrong_arity, Spec};
+use super::{not_integer, parse_i64, spec, syntax_error, wrong_arity, wspec, Spec};
 use crate::db::{Db, Object};
 use crate::resp::Value;
 
 pub const COMMANDS: &[Spec] = &[
     spec("get", 2, get),
-    spec("set", -3, set),
-    spec("del", -2, del),
+    wspec("set", -3, set),
+    wspec("del", -2, del),
     spec("exists", -2, exists),
-    spec("incr", 2, incr),
-    spec("decr", 2, decr),
-    spec("incrby", 3, incrby),
-    spec("decrby", 3, decrby),
+    wspec("incr", 2, incr),
+    wspec("decr", 2, decr),
+    wspec("incrby", 3, incrby),
+    wspec("decrby", 3, decrby),
     spec("mget", -2, mget),
-    spec("mset", -3, mset),
-    spec("append", 3, append),
+    wspec("mset", -3, mset),
+    wspec("append", 3, append),
     spec("strlen", 2, strlen),
 ];
 

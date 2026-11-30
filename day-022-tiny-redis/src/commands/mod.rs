@@ -37,13 +37,27 @@ pub struct Spec {
     pub name: &'static str,
     /// Exact argument count including the name; negative means "at least".
     pub arity: i32,
+    /// Whether the command changes data, so it belongs in the append-only file.
+    pub write: bool,
     pub exec: Exec,
 }
 
+/// A read-only command.
 const fn spec(name: &'static str, arity: i32, handler: Handler) -> Spec {
     Spec {
         name,
         arity,
+        write: false,
+        exec: Exec::Db(handler),
+    }
+}
+
+/// A command that modifies data.
+const fn wspec(name: &'static str, arity: i32, handler: Handler) -> Spec {
+    Spec {
+        name,
+        arity,
+        write: true,
         exec: Exec::Db(handler),
     }
 }
@@ -52,6 +66,7 @@ pub(crate) const fn special(name: &'static str, arity: i32, cmd: SessionCmd) -> 
     Spec {
         name,
         arity,
+        write: false,
         exec: Exec::Session(cmd),
     }
 }

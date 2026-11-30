@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
-use crate::commands::{self, Exec, SessionCmd};
+use crate::aof::{self, Aof};
+use crate::commands::{self, Exec, Handler, SessionCmd, Spec};
 use crate::db::Db;
 use crate::expiry::active_expire_cycle;
 use crate::pubsub::{self, PubSub};
@@ -20,22 +21,95 @@ use crate::resp::Value;
 pub struct Shared {
     db: Mutex<Db>,
     pubsub: Mutex<PubSub>,
+    aof: Option<Arc<Aof>>,
     next_client_id: AtomicU64,
 }
 
 impl Shared {
     pub fn new(db: Db) -> Arc<Shared> {
+        Shared::build(db, None)
+    }
+
+    /// Shared state whose write commands are also appended to `aof`.
+    pub fn with_aof(db: Db, aof: Arc<Aof>) -> Arc<Shared> {
+        Shared::build(db, Some(aof))
+    }
+
+    fn build(mut db: Db, aof: Option<Arc<Aof>>) -> Arc<Shared> {
+        db.track_expired = aof.is_some();
         Arc::new(Shared {
             db: Mutex::new(db),
             pubsub: Mutex::new(PubSub::default()),
+            aof,
             next_client_id: AtomicU64::new(1),
         })
+    }
+
+    pub fn aof(&self) -> Option<&Arc<Aof>> {
+        self.aof.as_ref()
     }
 
     /// Runs one active expiration cycle. Returns how many keys it deleted.
     pub fn sweep_expired(&self) -> usize {
         let mut db = self.db();
-        active_expire_cycle(&mut db, &mut rand::thread_rng())
+        let removed = active_expire_cycle(&mut db, &mut rand::thread_rng());
+        let mut ops = Vec::new();
+        self.collect_expired(&mut db, &mut ops);
+        self.log(&ops, false);
+        removed
+    }
+
+    /// Moves keys deleted by expiry into `ops` as `DEL` commands.
+    fn collect_expired(&self, db: &mut Db, ops: &mut Vec<Vec<Vec<u8>>>) {
+        if self.aof.is_some() {
+            ops.extend(
+                db.take_expired()
+                    .into_iter()
+                    .map(|k| vec![b"DEL".to_vec(), k]),
+            );
+        }
+    }
+
+    /// Runs one database command and records what the append-only file needs.
+    /// The caller holds the database lock for as long as `ops` is being built,
+    /// which is what keeps the file in the same order as execution.
+    fn run_db(
+        &self,
+        db: &mut Db,
+        spec: &Spec,
+        handler: Handler,
+        args: &[Vec<u8>],
+        ops: &mut Vec<Vec<Vec<u8>>>,
+    ) -> Value {
+        let reply = handler(db, args);
+        if self.aof.is_some() {
+            // Keys that expired during the command must be deleted first on replay.
+            self.collect_expired(db, ops);
+            if aof::should_log(spec.name, spec.write, &reply) {
+                ops.push(aof::rewrite_for_aof(db, args));
+            }
+        }
+        reply
+    }
+
+    /// Appends `ops` to the file, wrapped in MULTI and EXEC when `atomic`.
+    fn log(&self, ops: &[Vec<Vec<u8>>], atomic: bool) {
+        let Some(aof) = &self.aof else { return };
+        if ops.is_empty() {
+            return;
+        }
+        let result = if atomic && ops.len() > 1 {
+            let mut all = Vec::with_capacity(ops.len() + 2);
+            all.push(vec![b"MULTI".to_vec()]);
+            all.extend_from_slice(ops);
+            all.push(vec![b"EXEC".to_vec()]);
+            aof.append(&all)
+        } else {
+            aof.append(ops)
+        };
+        if let Err(e) = result {
+            eprintln!("aof: write failed: {e}");
+        }
     }
 
     /// Locks the database. A panic in another connection must not take the
@@ -171,7 +245,12 @@ impl Session {
         }
         match spec.exec {
             Exec::Db(handler) => {
-                let value = handler(&mut self.shared.db(), args);
+                let shared = self.shared.clone();
+                let mut db = shared.db();
+                let mut ops = Vec::new();
+                let value = shared.run_db(&mut db, spec, handler, args, &mut ops);
+                // Logged while the lock is held, so file order matches execution order.
+                shared.log(&ops, false);
                 Outcome {
                     replies: vec![value],
                     close: spec.name == "quit",
@@ -206,18 +285,23 @@ impl Session {
         }
         let shared = self.shared.clone();
         let mut db = shared.db();
+        let mut ops = Vec::new();
         let replies = tx
             .queue
             .iter()
-            .map(|args| match commands::lookup(&args[0]).map(|s| &s.exec) {
-                Some(Exec::Db(handler)) => handler(&mut db, args),
-                Some(Exec::Session(SessionCmd::Publish)) => {
-                    let n = shared.pubsub().publish(&args[1], &args[2]);
-                    Value::Integer(n as i64)
-                }
-                _ => Value::error("ERR command cannot run inside a transaction"),
+            .map(|args| match commands::lookup(&args[0]) {
+                Some(spec) => match spec.exec {
+                    Exec::Db(handler) => shared.run_db(&mut db, spec, handler, args, &mut ops),
+                    Exec::Session(SessionCmd::Publish) => {
+                        let n = shared.pubsub().publish(&args[1], &args[2]);
+                        Value::Integer(n as i64)
+                    }
+                    Exec::Session(_) => Value::error("ERR command cannot run inside a transaction"),
+                },
+                None => Value::error("ERR command cannot run inside a transaction"),
             })
             .collect();
+        shared.log(&ops, true);
         Outcome::one(Value::Array(replies))
     }
 

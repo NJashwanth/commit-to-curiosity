@@ -4,15 +4,15 @@
 
 use std::collections::VecDeque;
 
-use super::{not_integer, parse_i64, spec, wrong_arity, Spec};
+use super::{not_integer, parse_i64, spec, wrong_arity, wspec, Spec};
 use crate::db::{Db, Object};
 use crate::resp::Value;
 
 pub const COMMANDS: &[Spec] = &[
-    spec("lpush", -3, lpush),
-    spec("rpush", -3, rpush),
-    spec("lpop", -2, lpop),
-    spec("rpop", -2, rpop),
+    wspec("lpush", -3, lpush),
+    wspec("rpush", -3, rpush),
+    wspec("lpop", -2, lpop),
+    wspec("rpop", -2, rpop),
     spec("lrange", 4, lrange),
     spec("llen", 2, llen),
     spec("lindex", 3, lindex),

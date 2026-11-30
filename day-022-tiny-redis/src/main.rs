@@ -12,10 +12,23 @@ async fn main() {
     let server = match Server::bind(&config).await {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("failed to bind {}:{}: {e}", config.bind, config.port);
+            eprintln!("failed to start on {}:{}: {e}", config.bind, config.port);
             std::process::exit(1);
         }
     };
+    if let (Some(report), Some(path)) = (server.load_report(), &config.aof_path) {
+        let skipped = report.file_len - report.valid_len;
+        eprintln!(
+            "aof: replayed {} commands from {}{}",
+            report.commands,
+            path.display(),
+            if skipped > 0 {
+                format!(" (skipped {skipped} bytes of a truncated last entry)")
+            } else {
+                String::new()
+            }
+        );
+    }
     println!(
         "tiny-redis ready to accept connections on {}",
         server.local_addr().unwrap()

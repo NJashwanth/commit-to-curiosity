@@ -5,18 +5,18 @@
 
 use indexmap::IndexMap;
 
-use super::{not_integer, parse_i64, spec, wrong_arity, Spec};
+use super::{not_integer, parse_i64, spec, wrong_arity, wspec, Spec};
 use crate::db::{Db, Object};
 use crate::resp::Value;
 
 pub const COMMANDS: &[Spec] = &[
-    spec("hset", -4, hset),
+    wspec("hset", -4, hset),
     spec("hget", 3, hget),
-    spec("hdel", -3, hdel),
+    wspec("hdel", -3, hdel),
     spec("hgetall", 2, hgetall),
     spec("hexists", 3, hexists),
     spec("hlen", 2, hlen),
-    spec("hincrby", 4, hincrby),
+    wspec("hincrby", 4, hincrby),
 ];
 
 /// HSET key field value [field value ...]. Replies with the number of fields

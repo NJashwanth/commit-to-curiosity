@@ -17,8 +17,8 @@ struct Running {
 
 async fn start() -> Running {
     let config = Config {
-        bind: "127.0.0.1".into(),
         port: 0,
+        ..Config::default()
     };
     let server = Server::bind(&config).await.unwrap();
     let addr = server.local_addr().unwrap();

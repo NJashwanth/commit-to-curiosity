@@ -1,23 +1,23 @@
 //! Key commands: EXPIRE, PEXPIRE, EXPIREAT, PEXPIREAT, TTL, PTTL, PERSIST,
 //! KEYS, TYPE, DBSIZE, FLUSHDB, FLUSHALL.
 
-use super::{not_integer, parse_i64, spec, syntax_error, Spec};
+use super::{not_integer, parse_i64, spec, syntax_error, wspec, Spec};
 use crate::db::{Db, Ttl};
 use crate::resp::Value;
 
 pub const COMMANDS: &[Spec] = &[
-    spec("expire", 3, expire),
-    spec("pexpire", 3, pexpire),
-    spec("expireat", 3, expireat),
-    spec("pexpireat", 3, pexpireat),
+    wspec("expire", 3, expire),
+    wspec("pexpire", 3, pexpire),
+    wspec("expireat", 3, expireat),
+    wspec("pexpireat", 3, pexpireat),
     spec("ttl", 2, ttl),
     spec("pttl", 2, pttl),
-    spec("persist", 2, persist),
+    wspec("persist", 2, persist),
     spec("keys", 2, keys),
     spec("type", 2, type_of),
     spec("dbsize", 1, dbsize),
-    spec("flushdb", -1, flush),
-    spec("flushall", -1, flush),
+    wspec("flushdb", -1, flush),
+    wspec("flushall", -1, flush),
 ];
 
 /// Converts a user supplied time into an absolute deadline in milliseconds.

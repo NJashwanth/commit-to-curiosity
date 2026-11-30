@@ -1,5 +1,6 @@
 //! tiny-redis: a small Redis-compatible in-memory server built on tokio.
 
+pub mod aof;
 pub mod commands;
 pub mod connection;
 pub mod db;

@@ -113,6 +113,24 @@ impl Db {
         expired
     }
 
+    /// The stored deadline of a key without any expiry check: `None` if the key
+    /// is absent, `Some(None)` if it has no TTL.
+    pub fn deadline(&self, key: &[u8]) -> Option<Option<u64>> {
+        self.map.get(key).map(|e| e.expire_at)
+    }
+
+    /// Every stored key with its value and deadline, sorted by key. Useful for
+    /// comparing two databases in tests.
+    pub fn dump(&self) -> Vec<(Vec<u8>, Object, Option<u64>)> {
+        let mut all: Vec<_> = self
+            .map
+            .iter()
+            .map(|(k, e)| (k.clone(), e.obj.clone(), e.expire_at))
+            .collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    }
+
     /// Keys removed by expiry since the last call, for the append-only file.
     pub fn take_expired(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.expired_log)
@@ -385,6 +403,22 @@ mod tests {
         assert_eq!(db.keys(b"*").len(), 3);
         // KEYS only reads, so the stale key is still stored until touched.
         assert_eq!(db.len(), 4);
+    }
+
+    #[test]
+    fn deadline_and_dump_do_not_apply_expiry() {
+        let (mut db, clock) = db();
+        db.insert(b"b".to_vec(), s("2"));
+        db.insert(b"a".to_vec(), s("1"));
+        db.set_expire(b"a", 1_100);
+        assert_eq!(db.deadline(b"a"), Some(Some(1_100)));
+        assert_eq!(db.deadline(b"b"), Some(None));
+        assert_eq!(db.deadline(b"zzz"), None);
+        clock.set(9_000);
+        let dump = db.dump();
+        assert_eq!(dump.len(), 2);
+        assert_eq!(dump[0], (b"a".to_vec(), s("1"), Some(1_100)));
+        assert_eq!(dump[1], (b"b".to_vec(), s("2"), None));
     }
 
     #[test]

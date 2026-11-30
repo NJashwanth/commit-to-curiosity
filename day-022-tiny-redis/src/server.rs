@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use crate::aof::{self, FsyncPolicy, LoadReport};
 use crate::connection;
 use crate::db::Db;
 use crate::expiry::{self, Clock, SystemClock};
@@ -25,6 +27,10 @@ const SWEEP_PERIOD: Duration = Duration::from_millis(100);
 pub struct Config {
     pub bind: String,
     pub port: u16,
+    /// Append-only file to replay at startup and append writes to. `None`
+    /// keeps the data in memory only.
+    pub aof_path: Option<PathBuf>,
+    pub fsync: FsyncPolicy,
 }
 
 impl Default for Config {
@@ -32,6 +38,8 @@ impl Default for Config {
         Config {
             bind: "127.0.0.1".to_string(),
             port: 6379,
+            aof_path: None,
+            fsync: FsyncPolicy::EverySec,
         }
     }
 }
@@ -54,6 +62,8 @@ impl Config {
                     config.port = v.parse().map_err(|_| format!("invalid port: {v}"))?;
                 }
                 "--bind" => config.bind = value("--bind")?,
+                "--aof" => config.aof_path = Some(PathBuf::from(value("--aof")?)),
+                "--fsync" => config.fsync = value("--fsync")?.parse()?,
                 "--help" | "-h" => return Err(usage().to_string()),
                 other => return Err(format!("unknown argument: {other}\n{}", usage())),
             }
@@ -63,13 +73,14 @@ impl Config {
 }
 
 pub fn usage() -> &'static str {
-    "usage: tiny-redis [--port PORT] [--bind ADDR]"
+    "usage: tiny-redis [--port PORT] [--bind ADDR] [--aof PATH] [--fsync always|everysec|no]"
 }
 
 /// A bound server that has not started accepting connections yet.
 pub struct Server {
     listener: TcpListener,
     shared: Arc<Shared>,
+    loaded: Option<LoadReport>,
 }
 
 impl Server {
@@ -79,11 +90,26 @@ impl Server {
 
     /// Like [`Server::bind`] with a custom time source, for tests.
     pub async fn bind_with_clock(config: &Config, clock: Arc<dyn Clock>) -> io::Result<Server> {
+        let mut db = Db::new(clock);
+        // Replay before listening, so no client ever sees a half loaded dataset.
+        let (shared, loaded) = match &config.aof_path {
+            Some(path) => {
+                let (aof, report) = aof::load_and_open(path, config.fsync, &mut db)?;
+                (Shared::with_aof(db, Arc::new(aof)), Some(report))
+            }
+            None => (Shared::new(db), None),
+        };
         let listener = TcpListener::bind((config.bind.as_str(), config.port)).await?;
         Ok(Server {
             listener,
-            shared: Shared::new(Db::new(clock)),
+            shared,
+            loaded,
         })
+    }
+
+    /// What was replayed from the append-only file at startup, if one is in use.
+    pub fn load_report(&self) -> Option<&LoadReport> {
+        self.loaded.as_ref()
     }
 
     /// The state shared by all connections.
@@ -105,6 +131,17 @@ impl Server {
             stop_rx.clone(),
             SWEEP_PERIOD,
         ));
+        let fsync_task = self
+            .shared
+            .aof()
+            .filter(|a| a.policy() == FsyncPolicy::EverySec)
+            .map(|a| {
+                tokio::spawn(aof::everysec_task(
+                    a.clone(),
+                    stop_rx.clone(),
+                    Duration::from_secs(1),
+                ))
+            });
         tokio::pin!(shutdown);
 
         loop {
@@ -126,9 +163,16 @@ impl Server {
 
         let _ = stop_tx.send(true);
         let _ = sweeper.await;
+        if let Some(task) = fsync_task {
+            let _ = task.await;
+        }
         let drain = async { while connections.join_next().await.is_some() {} };
         if tokio::time::timeout(DRAIN_TIMEOUT, drain).await.is_err() {
             connections.abort_all();
+        }
+        // Whatever the policy, nothing acknowledged stays only in the page cache.
+        if let Some(aof) = self.shared.aof() {
+            aof.sync()?;
         }
         Ok(())
     }
@@ -151,13 +195,11 @@ mod tests {
     #[test]
     fn defaults() {
         let c = Config::parse_args(Vec::<String>::new()).unwrap();
-        assert_eq!(
-            c,
-            Config {
-                bind: "127.0.0.1".into(),
-                port: 6379
-            }
-        );
+        assert_eq!(c, Config::default());
+        assert_eq!(c.bind, "127.0.0.1");
+        assert_eq!(c.port, 6379);
+        assert_eq!(c.aof_path, None);
+        assert_eq!(c.fsync, FsyncPolicy::EverySec);
     }
 
     #[test]
@@ -166,6 +208,19 @@ mod tests {
         assert_eq!(c.port, 6380);
         assert_eq!(c.bind, "0.0.0.0");
         assert_eq!(Config::parse_args(["-p", "1"]).unwrap().port, 1);
+    }
+
+    #[test]
+    fn parses_aof_flags() {
+        let c = Config::parse_args(["--aof", "data/appendonly.aof", "--fsync", "always"]).unwrap();
+        assert_eq!(c.aof_path, Some(PathBuf::from("data/appendonly.aof")));
+        assert_eq!(c.fsync, FsyncPolicy::Always);
+        assert!(Config::parse_args(["--fsync", "never"])
+            .unwrap_err()
+            .contains("invalid fsync"));
+        assert!(Config::parse_args(["--aof"])
+            .unwrap_err()
+            .contains("missing value"));
     }
 
     #[test]
