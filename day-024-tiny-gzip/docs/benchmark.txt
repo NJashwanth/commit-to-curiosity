@@ -1,0 +1,82 @@
+level 1
+            file           tool     size  compressed    ratio  compress MB/s  decompress MB/s
+  access-log.txt      tiny-gzip   300000       72993   24.33%           69.0            127.8
+  access-log.txt  compress/gzip   300000       73974   24.66%           97.9            149.3
+  access-log.txt        gzip(1)   300000       74610   24.87%           57.3             89.2
+         dna.txt      tiny-gzip   150000       52747   35.16%           49.0             89.3
+         dna.txt  compress/gzip   150000       54542   36.36%           76.2            108.7
+         dna.txt        gzip(1)   150000       52735   35.16%           32.5             51.8
+       prose.txt      tiny-gzip   400000      167978   41.99%           39.7             88.9
+       prose.txt  compress/gzip   400000      169379   42.34%           71.1            101.8
+       prose.txt        gzip(1)   400000      169161   42.29%           44.0             75.9
+      random.bin      tiny-gzip    65536       65574  100.06%           32.9            173.3
+      random.bin  compress/gzip    65536       65569  100.05%          123.4            469.6
+      random.bin        gzip(1)    65536       65564  100.04%           17.8             32.1
+    records.json      tiny-gzip   250000       45245   18.10%           81.3            169.5
+    records.json  compress/gzip   250000       48524   19.41%          118.3            168.8
+    records.json        gzip(1)   250000       45611   18.24%           58.8             81.5
+     sensors.csv      tiny-gzip   200000       74978   37.49%           60.3            106.0
+     sensors.csv  compress/gzip   200000       72216   36.11%           61.9            114.1
+     sensors.csv        gzip(1)   200000       75429   37.71%           42.0             55.7
+       zeros.bin      tiny-gzip   100000         471    0.47%          253.5            659.0
+       zeros.bin  compress/gzip   100000         151    0.15%          157.2            350.5
+       zeros.bin        gzip(1)   100000         472    0.47%           52.3             54.6
+           TOTAL      tiny-gzip  1465536      479986   32.75%           55.8            118.0
+           TOTAL  compress/gzip  1465536      484355   33.05%           85.4            133.5
+           TOTAL        gzip(1)  1465536      483582   33.00%           43.7             66.4
+
+level 6
+            file           tool     size  compressed    ratio  compress MB/s  decompress MB/s
+  access-log.txt      tiny-gzip   300000       56535   18.84%           27.9            146.2
+  access-log.txt  compress/gzip   300000       54264   18.09%           28.4            183.2
+  access-log.txt        gzip(1)   300000       56384   18.79%           31.0             98.7
+         dna.txt      tiny-gzip   150000       46836   31.22%            5.1            107.8
+         dna.txt  compress/gzip   150000       46303   30.87%            3.4            127.9
+         dna.txt        gzip(1)   150000       46822   31.21%            4.1             60.1
+       prose.txt      tiny-gzip   400000      144575   36.14%            8.6            114.8
+       prose.txt  compress/gzip   400000      143673   35.92%           14.6            116.1
+       prose.txt        gzip(1)   400000      144719   36.18%            9.9             79.3
+      random.bin      tiny-gzip    65536       65574  100.06%           29.0            157.0
+      random.bin  compress/gzip    65536       65579  100.07%           39.8            496.4
+      random.bin        gzip(1)    65536       65564  100.04%           18.3             35.4
+    records.json      tiny-gzip   250000       35301   14.12%           35.7            212.0
+    records.json  compress/gzip   250000       34297   13.72%           42.3            233.2
+    records.json        gzip(1)   250000       35285   14.11%           37.8             93.0
+     sensors.csv      tiny-gzip   200000       58483   29.24%            9.9            119.5
+     sensors.csv  compress/gzip   200000       57435   28.72%            9.8            117.6
+     sensors.csv        gzip(1)   200000       58527   29.26%           10.8             70.7
+       zeros.bin      tiny-gzip   100000         132    0.13%          147.9            299.5
+       zeros.bin  compress/gzip   100000         136    0.14%          186.1            377.5
+       zeros.bin        gzip(1)   100000         132    0.13%           49.0             52.5
+           TOTAL      tiny-gzip  1465536      407436   27.80%           12.6            139.2
+           TOTAL  compress/gzip  1465536      401687   27.41%           13.2            155.5
+           TOTAL        gzip(1)  1465536      407433   27.80%           12.5             73.8
+
+level 9
+            file           tool     size  compressed    ratio  compress MB/s  decompress MB/s
+  access-log.txt      tiny-gzip   300000       54486   18.16%           10.6            151.4
+  access-log.txt  compress/gzip   300000       52682   17.56%           13.3            184.9
+  access-log.txt        gzip(1)   300000       54362   18.12%           12.6             98.2
+         dna.txt      tiny-gzip   150000       46352   30.90%            1.0            116.4
+         dna.txt  compress/gzip   150000       46298   30.87%            3.6            149.0
+         dna.txt        gzip(1)   150000       46442   30.96%            1.1             60.8
+       prose.txt      tiny-gzip   400000      143736   35.93%            4.9            106.5
+       prose.txt  compress/gzip   400000      143425   35.86%            9.7            111.4
+       prose.txt        gzip(1)   400000      143756   35.94%            7.0             88.5
+      random.bin      tiny-gzip    65536       65574  100.06%           28.0            182.5
+      random.bin  compress/gzip    65536       65579  100.07%           40.5            572.4
+      random.bin        gzip(1)    65536       65564  100.04%           17.1             31.4
+    records.json      tiny-gzip   250000       32787   13.11%            6.0            242.9
+    records.json  compress/gzip   250000       32237   12.89%           14.4            256.9
+    records.json        gzip(1)   250000       32723   13.09%           11.3             98.7
+     sensors.csv      tiny-gzip   200000       57145   28.57%            2.9            118.2
+     sensors.csv  compress/gzip   200000       56921   28.46%            4.2            138.3
+     sensors.csv        gzip(1)   200000       57257   28.63%            3.7             66.9
+       zeros.bin      tiny-gzip   100000         132    0.13%          163.3            305.5
+       zeros.bin  compress/gzip   100000         136    0.14%          207.8            351.8
+       zeros.bin        gzip(1)   100000         132    0.13%           51.1             56.5
+           TOTAL      tiny-gzip  1465536      400212   27.31%            4.0            140.5
+           TOTAL  compress/gzip  1465536      397278   27.11%            8.5            162.2
+           TOTAL        gzip(1)  1465536      400236   27.31%            5.0             75.5
+
+ratio = compressed / original; gzip(1) timings include process start-up

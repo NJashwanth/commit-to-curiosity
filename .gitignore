@@ -93,3 +93,7 @@ day-019-tiny-diffusion/*.csv
 *.aof
 day-022-tiny-redis/data/
 day-022-tiny-redis/target/
+
+# --- day-024 tiny-gzip: files made by running the demo commands ---
+day-024-tiny-gzip/**/*.gz
+day-024-tiny-gzip/**/*.copy
