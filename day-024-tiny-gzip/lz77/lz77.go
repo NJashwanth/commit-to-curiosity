@@ -223,9 +223,10 @@ func (m *Matcher) longestMatch(cur, prevLen int) (int, int) {
 		return best, 0
 	}
 	for cur >= 0 && cur >= limit && chain > 0 {
-		// Cheap check: the byte that would extend the best match, and
-		// the first byte, must both agree.
-		if m.buf[cur+best] == m.buf[m.pos+best] && m.buf[cur] == m.buf[m.pos] {
+		// Cheap checks first, like zlib: the two bytes that would end a
+		// longer match, then the first two bytes.
+		if binary.LittleEndian.Uint16(m.buf[cur+best-1:]) == binary.LittleEndian.Uint16(m.buf[m.pos+best-1:]) &&
+			binary.LittleEndian.Uint16(m.buf[cur:]) == binary.LittleEndian.Uint16(m.buf[m.pos:]) {
 			if l := m.matchLen(cur, m.pos, maxLen); l > best {
 				best, bestStart = l, cur
 				if l >= nice {
