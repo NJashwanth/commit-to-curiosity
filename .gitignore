@@ -97,3 +97,9 @@ day-022-tiny-redis/target/
 # --- day-024 tiny-gzip: files made by running the demo commands ---
 day-024-tiny-gzip/**/*.gz
 day-024-tiny-gzip/**/*.copy
+
+# --- day-025 tiny-word2vec: downloaded corpora, trained models and plots ---
+day-025-tiny-word2vec/data/
+day-025-tiny-word2vec/runs/
+day-025-tiny-word2vec/plots/
+*.npz

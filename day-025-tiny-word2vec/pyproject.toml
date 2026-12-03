@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiny-word2vec"
+version = "0.1.0"
+description = "Skip-gram and CBOW word2vec from scratch in NumPy, with hand-written gradients"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Jashwanth Neela" }]
+dependencies = ["numpy>=1.26", "matplotlib>=3.7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov>=5.0"]
+oracle = ["gensim>=4.3"]
+
+[project.scripts]
+w2v = "w2v.cli:main"
+
+[tool.setuptools]
+packages = ["w2v"]
+
+[tool.setuptools.package-data]
+w2v = ["corpora/*.gz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["w2v"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = ["pragma: no cover", "if __name__ == .__main__.:"]
