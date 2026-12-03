@@ -131,13 +131,13 @@ def resolve_corpus(path: str | Path, download: bool = True, downloader=download_
     raise FileNotFoundError(f"corpus not found: {path}")
 
 
-def download_all(data_dir: Path, text8: bool = True, downloader=download_text8, eval_files: dict | None = None) -> list[str]:
+def download_all(data_dir: Path, text8: bool = True, downloader=None, eval_files: dict | None = None) -> list[str]:
     """Fetch everything the demo uses; returns human-readable status lines."""
     data_dir = Path(data_dir)
     lines = [f"{name}: {status}" for name, status in download_eval_files(data_dir, eval_files).items()]
     if text8:
         try:
-            path = downloader(data_dir)
+            path = (downloader or download_text8)(data_dir)
             lines.append(f"text8: ok ({path})")
         except Exception as e:
             lines.append(f"text8: failed: {e}")

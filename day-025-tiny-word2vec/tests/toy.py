@@ -2,8 +2,8 @@
 
 import numpy as np
 
-GROUP_A = [f"a{i}" for i in range(8)]
-GROUP_B = [f"b{i}" for i in range(8)]
+GROUP_A = ["a" + c for c in "abcdefgh"]  # letters only, so tokenize keeps them
+GROUP_B = ["b" + c for c in "abcdefgh"]
 
 
 def two_group_tokens(n_sentences: int = 600, length: int = 10, seed: int = 0) -> list[str]:

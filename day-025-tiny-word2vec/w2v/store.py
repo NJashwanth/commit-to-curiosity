@@ -1,4 +1,4 @@
-"""The trained model, and saving and loading it as .npz."""
+"""The trained model, saving and loading it as .npz, and the word2vec text format."""
 
 from __future__ import annotations
 
@@ -58,3 +58,30 @@ def load(path: str | Path) -> Model:
         words = [str(w) for w in z["words"]]
         vocab = Vocab(words, z["counts"].astype(np.int64))
         return Model(vocab, z["W_in"], z["W_out"], json.loads(str(z["info"])))
+
+
+def export_text(model: Model, path: str | Path, precision: int = 6) -> Path:
+    """Write the plain word2vec text format: a "V D" header, then one word and its vector per line."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fmt = f"%.{precision}f"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f"{len(model.vocab)} {model.dim}\n")
+        for word, vec in zip(model.vocab.words, model.W_in):
+            f.write(word + " " + " ".join(fmt % x for x in vec) + "\n")
+    return path
+
+
+def load_text(path: str | Path) -> tuple[list[str], np.ndarray]:
+    """Read the word2vec text format back (words, vectors)."""
+    with open(path, encoding="utf-8") as f:
+        v, d = (int(x) for x in f.readline().split())
+        words, rows = [], []
+        for line in f:
+            parts = line.rstrip("\n").split(" ")
+            words.append(parts[0])
+            rows.append([float(x) for x in parts[1:]])
+    vecs = np.array(rows, dtype=np.float64).reshape(len(rows), d)
+    if len(words) != v:
+        raise ValueError(f"header says {v} words but the file has {len(words)}")
+    return words, vecs
