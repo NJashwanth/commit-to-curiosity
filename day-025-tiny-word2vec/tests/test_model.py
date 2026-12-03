@@ -84,3 +84,21 @@ def test_numerical_gradient_on_quadratic():
     np.testing.assert_allclose(G, 2 * M, atol=1e-8)
     assert relative_error(G, 2 * M) < 1e-8
     assert relative_error(np.zeros(2), np.zeros(2)) == 0.0
+
+
+def test_cbow_full_update_is_n_times_the_true_gradient():
+    rng = np.random.default_rng(4)
+    W_in = rng.normal(size=(9, 4))
+    W_out = rng.normal(size=(9, 4))
+    t = np.array([0, 1])
+    ctx = np.array([[2, 3, 4, 5], [6, 7, 8, 2]])
+    mask = np.array([[True, True, True, False], [True, True, False, False]])
+    negs = np.array([[1, 3], [0, 4]])
+    le, ge = cbow_loss_grad(W_in, W_out, t, ctx, mask, negs, "exact")
+    lf, gf = cbow_loss_grad(W_in, W_out, t, ctx, mask, negs, "full")
+    assert le == lf
+    n = np.repeat(mask.sum(axis=1), mask.sum(axis=1))[:, None]
+    np.testing.assert_allclose(gf.d_in, ge.d_in * n)
+    np.testing.assert_allclose(gf.d_out, ge.d_out)
+    with pytest.raises(ValueError):
+        cbow_loss_grad(W_in, W_out, t, ctx, mask, negs, "half")

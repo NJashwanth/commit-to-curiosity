@@ -20,6 +20,8 @@ def test_config_defaults_and_validation():
         TrainConfig(model="glove")
     with pytest.raises(ValueError):
         TrainConfig(dim=0)
+    with pytest.raises(ValueError):
+        TrainConfig(cbow_update="half")
 
 
 def test_scatter_add_matches_add_at():
@@ -41,11 +43,11 @@ def test_init_matrices_like_word2vec_c():
     assert not W_out.any()
 
 
-@pytest.mark.parametrize("model", ["sgns", "cbow"])
-def test_loss_goes_down_and_groups_separate(model):
+@pytest.mark.parametrize("model,update", [("sgns", "full"), ("cbow", "full"), ("cbow", "exact")])
+def test_loss_goes_down_and_groups_separate(model, update):
     toks = two_group_tokens()
     logs = []
-    m = train(toks, _cfg(model), corpus_label="toy", log=logs.append)
+    m = train(toks, _cfg(model, cbow_update=update), corpus_label="toy", log=logs.append)
     hist = [loss for _, loss in m.info["stats"]["history"]]
     assert hist[-1] < hist[0] * 0.9
     assert m.info["stats"]["epoch_loss"][-1] < m.info["stats"]["epoch_loss"][0]

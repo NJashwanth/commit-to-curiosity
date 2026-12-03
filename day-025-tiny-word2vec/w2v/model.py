@@ -73,18 +73,26 @@ def sgns_loss_grad(W_in, W_out, centres, contexts, negatives) -> tuple[float, Gr
     return loss, Grads(np.asarray(centres), d_h, out_rows, d_out)
 
 
-def cbow_loss_grad(W_in, W_out, targets, contexts, mask, negatives) -> tuple[float, Grads]:
+def cbow_loss_grad(W_in, W_out, targets, contexts, mask, negatives,
+                   context_update: str = "exact") -> tuple[float, Grads]:
     """CBOW with negative sampling: the mean of the context vectors predicts the target.
 
     contexts and mask have shape (B, C); masked-out slots are ignored.
+    context_update="exact" gives each context row the true gradient, dL/dh / n.
+    context_update="full" gives each context row dL/dh itself, which is what
+    word2vec.c and gensim do (it is n times the true gradient, so the input
+    vectors learn about 2 * window times faster than plain SGD would allow).
     """
+    if context_update not in ("exact", "full"):
+        raise ValueError("context_update must be 'exact' or 'full'")
     m = mask.astype(W_in.dtype)
     n = m.sum(axis=1, keepdims=True)
     if np.any(n == 0):
         raise ValueError("every CBOW example needs at least one context word")
     h = np.einsum("bc,bcd->bd", m, W_in[contexts]) / n
     loss, d_h, d_pos, d_neg = _ns_core(h, W_out[targets], W_out[negatives])
-    d_ctx = (m / n)[:, :, None] * d_h[:, None, :]  # (B, C, D)
+    share = m / n if context_update == "exact" else m
+    d_ctx = share[:, :, None] * d_h[:, None, :]  # (B, C, D)
     keep = mask.reshape(-1)
     in_rows = contexts.reshape(-1)[keep]
     d_in = d_ctx.reshape(-1, W_in.shape[1])[keep]

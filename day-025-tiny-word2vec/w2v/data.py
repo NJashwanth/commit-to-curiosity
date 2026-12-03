@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import re
 import shutil
 import urllib.request
 import zipfile
@@ -26,7 +27,7 @@ EVAL_FILES = {
 
 FALLBACK_NAME = "tinyshakespeare"
 FALLBACK_PATH = Path(__file__).resolve().parent / "corpora" / "tinyshakespeare.txt.gz"
-FALLBACK_LABEL = "FALLBACK tinyshakespeare (bundled, public domain, about 200k words)"
+FALLBACK_LABEL = "FALLBACK tinyshakespeare (bundled, public domain, 184k words)"
 
 
 class ChecksumError(RuntimeError):
@@ -105,8 +106,20 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+_SPEAKER = re.compile(r"^[A-Za-z' ,.-]+:$")
+
+
+def strip_speaker_labels(text: str) -> str:
+    """Drop play-script speaker lines like 'KING RICHARD II:' that are not part of the prose.
+
+    Left in, every speech starts with its speaker's name, so 'king' ends up next to
+    'ii', 'vi' and 'lewis' instead of the words it is actually used with.
+    """
+    return "\n".join(line for line in text.splitlines() if not _SPEAKER.match(line.strip()))
+
+
 def fallback_corpus(reason: str = "") -> Corpus:
-    return Corpus(read_text(FALLBACK_PATH), FALLBACK_LABEL, reason)
+    return Corpus(strip_speaker_labels(read_text(FALLBACK_PATH)), FALLBACK_LABEL, reason)
 
 
 def resolve_corpus(path: str | Path, download: bool = True, downloader=download_text8) -> Corpus:

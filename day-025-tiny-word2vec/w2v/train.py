@@ -30,10 +30,13 @@ class TrainConfig:
     chunk_tokens: int = 100_000
     seed: int = 0
     log_every: int = 50  # batches between loss log entries
+    cbow_update: str = "full"  # "full" like word2vec.c and gensim, or "exact" (the true gradient)
 
     def __post_init__(self) -> None:
         if self.model not in ("sgns", "cbow"):
             raise ValueError("model must be 'sgns' or 'cbow'")
+        if self.cbow_update not in ("full", "exact"):
+            raise ValueError("cbow_update must be 'full' or 'exact'")
         if self.lr is None:
             self.lr = 0.025 if self.model == "sgns" else 0.05
         for name in ("dim", "window", "neg", "epochs", "batch", "chunk_tokens"):
@@ -98,7 +101,7 @@ def train_ids(ids: np.ndarray, vocab: Vocab, cfg: TrainConfig,
                 if cfg.model == "sgns":
                     loss, g = sgns_loss_grad(W_in, W_out, centres[sel], contexts[sel], negs)
                 else:
-                    loss, g = cbow_loss_grad(W_in, W_out, targets[sel], ctx[sel], mask[sel], negs)
+                    loss, g = cbow_loss_grad(W_in, W_out, targets[sel], ctx[sel], mask[sel], negs, cfg.cbow_update)
                 scatter_add(W_in, g.in_rows, (-lr * g.d_in).astype(W_in.dtype))
                 scatter_add(W_out, g.out_rows, (-lr * g.d_out).astype(W_out.dtype))
                 e_loss += loss

@@ -133,3 +133,16 @@ def test_data_main_skip_text8(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(data, "EVAL_FILES", {"w.tsv": (_file_url(src), data.sha256_of(src))})
     assert data.main(["--data-dir", str(tmp_path / "d"), "--skip-text8"]) == 0
     assert capsys.readouterr().out == "w.tsv: ok\n"
+
+
+def test_strip_speaker_labels_keeps_speech():
+    text = "First Citizen:\nBefore we proceed any further, hear me speak.\n\nKING RICHARD II:\nNo: not so.\nAll:\n"
+    out = data.strip_speaker_labels(text)
+    assert "Citizen" not in out and "RICHARD" not in out and "All" not in out
+    assert "hear me speak." in out and "No: not so." in out
+
+
+def test_fallback_has_no_speaker_lines():
+    text = data.fallback_corpus().text
+    assert "First Citizen:" not in text
+    assert "Before we proceed any further" in text

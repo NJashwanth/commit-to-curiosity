@@ -32,7 +32,8 @@ def load_corpus_tokens(path: str, download: bool, max_tokens: int | None) -> tup
 def cmd_train(a) -> int:
     toks, label = load_corpus_tokens(a.corpus, not a.no_download, a.max_tokens)
     cfg = TrainConfig(model=a.model, dim=a.dim, window=a.window, neg=a.neg, epochs=a.epochs, lr=a.lr,
-                      min_count=a.min_count, max_vocab=a.max_vocab, sample=a.sample, batch=a.batch, seed=a.seed)
+                      min_count=a.min_count, max_vocab=a.max_vocab, sample=a.sample, batch=a.batch, seed=a.seed,
+                      cbow_update=a.cbow_update)
     m = train(toks, cfg, corpus_label=label, log=_p)
     s = m.info["stats"]
     path = store.save(m, a.out)
@@ -158,6 +159,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-tokens", type=int, default=None)
     p.add_argument("--batch", type=int, default=1024)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--cbow-update", choices=["full", "exact"], default="full",
+                   help="full: every context word gets dL/dh (word2vec.c); exact: the true gradient dL/dh / n")
     p.add_argument("--out", default="runs/model.npz")
     p.set_defaults(func=cmd_train)
 
