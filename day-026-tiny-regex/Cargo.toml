@@ -1,0 +1,22 @@
+[package]
+name = "tiny-regex"
+version = "0.1.0"
+edition = "2021"
+authors = ["Jashwanth Neela"]
+license = "MIT"
+description = "A regex engine from scratch: parser, Thompson NFA, backtracker, Pike VM and a lazy DFA"
+
+[lib]
+name = "tiny_regex"
+path = "src/lib.rs"
+
+[dependencies]
+
+[dev-dependencies]
+regex = "1"
+proptest = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+debug = false
