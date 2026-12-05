@@ -22,10 +22,6 @@ pub enum Inst {
     Save(usize),
     /// A zero-width assertion.
     Look(Look),
-    /// Remember the position at the top of a loop whose body can be empty.
-    Mark(usize),
-    /// Fail unless the position moved since the matching `Mark`.
-    Progress(usize),
     Match,
 }
 
@@ -38,8 +34,6 @@ pub struct Program {
     pub start_unanchored: usize,
     /// Two capture slots per group, group 0 included.
     pub slots: usize,
-    /// Number of `Mark`/`Progress` registers.
-    pub regs: usize,
     /// A literal every match must start with (empty when unknown).
     pub prefix: String,
     /// Whether the program was compiled to read text backwards.
@@ -65,7 +59,6 @@ impl std::error::Error for CompileError {}
 
 struct Compiler {
     insts: Vec<Inst>,
-    regs: usize,
     limit: usize,
     reverse: bool,
 }
@@ -84,7 +77,6 @@ pub fn compile_with(
 ) -> Result<Program, CompileError> {
     let mut c = Compiler {
         insts: Vec::new(),
-        regs: 0,
         limit,
         reverse,
     };
@@ -106,7 +98,6 @@ pub fn compile_with(
         start: 0,
         start_unanchored: u,
         slots: 2 * (groups + 1),
-        regs: c.regs,
         prefix: if reverse { String::new() } else { literal_prefix(node).0 },
         reverse,
     })
@@ -191,12 +182,26 @@ impl Compiler {
                 max,
                 greedy,
             } => {
-                for _ in 0..*min {
-                    self.node(node)?;
-                }
                 match max {
-                    None => self.star(node, *greedy)?,
+                    None if *min == 0 && node.nullable() => {
+                        // x* as (x+)? so an empty first iteration still counts
+                        let s = self.push(Inst::Split(0, 0))?;
+                        self.plus(node, *greedy)?;
+                        let out = self.pc();
+                        let (a, b) = if *greedy { (s + 1, out) } else { (out, s + 1) };
+                        self.patch_split(s, a, b);
+                    }
+                    None if *min == 0 => self.star(node, *greedy)?,
+                    None => {
+                        for _ in 1..*min {
+                            self.node(node)?;
+                        }
+                        self.plus(node, *greedy)?;
+                    }
                     Some(max) => {
+                        for _ in 0..*min {
+                            self.node(node)?;
+                        }
                         // each optional copy is only tried if the previous one matched
                         let mut splits = Vec::new();
                         for _ in *min..*max {
@@ -215,25 +220,28 @@ impl Compiler {
         Ok(())
     }
 
-    /// L: split body, out; body: [mark r] e [progress r]; jmp L; out:
+    /// L: split body, out; body: e; jmp L; out:  (only for non-empty e)
     fn star(&mut self, node: &Node, greedy: bool) -> Result<(), CompileError> {
         let l = self.push(Inst::Split(0, 0))?;
-        let reg = if node.nullable() {
-            let r = self.regs;
-            self.regs += 1;
-            self.push(Inst::Mark(r))?;
-            Some(r)
-        } else {
-            None
-        };
         self.node(node)?;
-        if let Some(r) = reg {
-            self.push(Inst::Progress(r))?;
-        }
         self.push(Inst::Jmp(l))?;
         let out = self.pc();
         let (a, b) = if greedy { (l + 1, out) } else { (out, l + 1) };
         self.patch_split(l, a, b);
+        Ok(())
+    }
+
+    /// B: e; split B, out
+    ///
+    /// Engines stop a thread that comes back to the same instruction without
+    /// consuming anything, so an empty `e` cannot loop forever.
+    fn plus(&mut self, node: &Node, greedy: bool) -> Result<(), CompileError> {
+        let b = self.pc();
+        self.node(node)?;
+        let l = self.push(Inst::Split(0, 0))?;
+        let out = l + 1;
+        let (x, y) = if greedy { (b, out) } else { (out, b) };
+        self.patch_split(l, x, y);
         Ok(())
     }
 }
@@ -324,8 +332,6 @@ impl fmt::Display for Program {
                 Inst::Jmp(t) => format!("jmp {t}"),
                 Inst::Save(s) => format!("save {s}"),
                 Inst::Look(l) => format!("assert {}", l.name()),
-                Inst::Mark(r) => format!("mark r{r}"),
-                Inst::Progress(r) => format!("progress r{r}"),
                 Inst::Match => "match".to_string(),
             };
             writeln!(f, "{marker}{pc:>4}  {text}")?;
@@ -387,9 +393,11 @@ mod tests {
 
     #[test]
     fn plus_and_counted() {
+        assert_eq!(body("a+"), vec![Inst::Char('a'), Inst::Split(1, 3)]);
+        assert_eq!(body("a+?"), vec![Inst::Char('a'), Inst::Split(3, 1)]);
         assert_eq!(
-            body("a+"),
-            vec![Inst::Char('a'), Inst::Split(3, 5), Inst::Char('a'), Inst::Jmp(2)]
+            body("a{2,}"),
+            vec![Inst::Char('a'), Inst::Char('a'), Inst::Split(2, 4)]
         );
         assert_eq!(
             body("a{1,3}"),
@@ -406,12 +414,26 @@ mod tests {
     }
 
     #[test]
-    fn nullable_loops_get_progress_checks() {
-        let p = prog("(a?)*");
-        assert_eq!(p.regs, 1);
-        assert!(p.insts.contains(&Inst::Mark(0)));
-        assert!(p.insts.contains(&Inst::Progress(0)));
-        assert_eq!(prog("a*").regs, 0);
+    fn nullable_star_is_an_optional_plus() {
+        // (?:a?)* is (?:(?:a?)+)? so an empty first pass still counts
+        assert_eq!(
+            body("(?:a?)*"),
+            vec![
+                Inst::Split(2, 5),
+                Inst::Split(3, 4),
+                Inst::Char('a'),
+                Inst::Split(2, 5),
+            ]
+        );
+        assert_eq!(
+            body("(?:a?)*?"),
+            vec![
+                Inst::Split(5, 2),
+                Inst::Split(3, 4),
+                Inst::Char('a'),
+                Inst::Split(5, 2),
+            ]
+        );
     }
 
     #[test]
@@ -489,8 +511,6 @@ mod tests {
         assert!(shown.contains("match"));
         assert!(shown.contains("class [any]"));
         assert!(shown.lines().any(|l| l.starts_with('*')));
-        let shown = prog("(a?)*").to_string();
-        assert!(shown.contains("mark r0") && shown.contains("progress r0"));
         assert!(prog("\\n").to_string().contains("char \\n"));
     }
 }

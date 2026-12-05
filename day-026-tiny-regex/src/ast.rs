@@ -272,12 +272,11 @@ impl Parser {
             if c == '|' || c == ')' {
                 break;
             }
-            let start = self.pos;
             let atom = match self.parse_atom(flags)? {
                 Some(a) => a,
                 None => continue, // a flag group like (?i) produces no node
             };
-            let atom = self.parse_quantifiers(atom, start)?;
+            let atom = self.parse_quantifiers(atom)?;
             items.push(atom);
         }
         Ok(match items.len() {
@@ -287,8 +286,7 @@ impl Parser {
         })
     }
 
-    fn parse_quantifiers(&mut self, atom: Node, start: usize) -> Result<Node, Error> {
-        let qpos = self.pos;
+    fn parse_quantifiers(&mut self, atom: Node) -> Result<Node, Error> {
         let (min, max) = match self.peek() {
             Some('*') => {
                 self.pos += 1;
@@ -305,12 +303,6 @@ impl Parser {
             Some('{') => self.parse_counted()?,
             _ => return Ok(atom),
         };
-        if let Node::Look(_) = atom {
-            return Err(self.err_at(qpos, "an assertion cannot be repeated"));
-        }
-        if let Node::Empty = atom {
-            return Err(self.err_at(start, "repetition operator missing expression"));
-        }
         let greedy = !self.eat('?');
         if matches!(self.peek(), Some('*' | '+' | '?' | '{')) {
             return Err(self.err_at(self.pos, "nested repetition operators are not allowed; use a group"));
@@ -692,6 +684,9 @@ mod tests {
         assert_eq!(p("a{3}"), rep(Node::Literal('a'), 3, Some(3), true));
         assert_eq!(p("a{2,}"), rep(Node::Literal('a'), 2, None, true));
         assert_eq!(p("a{2,5}?"), rep(Node::Literal('a'), 2, Some(5), false));
+        // like the regex crate, empty groups and assertions may be repeated
+        assert_eq!(p("(?:)*"), rep(Node::Empty, 0, None, true));
+        assert_eq!(p("^+"), rep(Node::Look(Look::StartText), 1, None, true));
     }
 
     #[test]
@@ -797,7 +792,6 @@ mod tests {
         assert_eq!(err("a{1").pos, 3);
         assert_eq!(err("\\q").pos, 0);
         assert_eq!(err("a\\").pos, 1);
-        assert_eq!(err("^*").pos, 1);
         assert_eq!(err("\\xZZ").pos, 0);
         assert_eq!(err("\\x{110000}").pos, 0);
         assert_eq!(err("\\x{}").pos, 0);

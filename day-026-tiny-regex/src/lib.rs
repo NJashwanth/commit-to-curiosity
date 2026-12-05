@@ -4,5 +4,8 @@
 //! (`compile`) -> one of three matching engines.
 
 pub mod ast;
+pub mod backtrack;
 pub mod classes;
 pub mod compile;
+pub mod input;
+pub mod pikevm;
