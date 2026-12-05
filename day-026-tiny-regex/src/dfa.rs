@@ -11,6 +11,7 @@ use crate::classes::contains_in;
 use crate::compile::{Inst, Program};
 use crate::pikevm::SparseSet;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const UNKNOWN: u32 = u32::MAX;
 const DEAD: u32 = 0;
@@ -47,8 +48,8 @@ struct State {
     eoi_match: Option<bool>,
 }
 
-pub struct Dfa<'p> {
-    prog: &'p Program,
+pub struct Dfa {
+    prog: Arc<Program>,
     leftmost_first: bool,
     entry: usize,
     boundaries: Vec<char>,
@@ -66,10 +67,10 @@ pub struct Dfa<'p> {
     scratch: Vec<u32>,
 }
 
-impl<'p> Dfa<'p> {
+impl Dfa {
     /// A forward DFA (leftmost-first, unanchored) or, for a reversed
     /// program, a reverse DFA (longest match, anchored).
-    pub fn new(prog: &'p Program, state_limit: usize) -> Dfa<'p> {
+    pub fn new(prog: Arc<Program>, state_limit: usize) -> Dfa {
         let boundaries = prog.class_boundaries();
         let mut ascii = [0u16; 128];
         for (b, slot) in ascii.iter_mut().enumerate() {
@@ -77,7 +78,6 @@ impl<'p> Dfa<'p> {
         }
         let nclasses = boundaries.len();
         let mut dfa = Dfa {
-            prog,
             leftmost_first: !prog.reverse,
             entry: if prog.reverse { prog.start } else { prog.start_unanchored },
             boundaries,
@@ -93,6 +93,7 @@ impl<'p> Dfa<'p> {
             seen: SparseSet::new(prog.insts.len()),
             stack: Vec::new(),
             scratch: Vec::new(),
+            prog,
         };
         dfa.reset();
         dfa
@@ -354,24 +355,24 @@ mod tests {
     use crate::compile::{compile, compile_with, DEFAULT_SIZE_LIMIT};
     use crate::pikevm::PikeVm;
 
-    fn progs(p: &str) -> (Program, Program) {
+    fn progs(p: &str) -> (Arc<Program>, Arc<Program>) {
         let ast = parse(p).unwrap();
         (
-            compile(&ast.root, ast.groups).unwrap(),
-            compile_with(&ast.root, ast.groups, true, DEFAULT_SIZE_LIMIT).unwrap(),
+            Arc::new(compile(&ast.root, ast.groups).unwrap()),
+            Arc::new(compile_with(&ast.root, ast.groups, true, DEFAULT_SIZE_LIMIT).unwrap()),
         )
     }
 
     /// Find with the two DFAs and check against the Pike VM.
     fn find(p: &str, text: &str, from: usize) -> Option<(usize, usize)> {
         let (fwd, rev) = progs(p);
-        let mut f = Dfa::new(&fwd, DEFAULT_STATE_LIMIT);
-        let mut r = Dfa::new(&rev, DEFAULT_STATE_LIMIT);
+        let mut f = Dfa::new(fwd.clone(), DEFAULT_STATE_LIMIT);
+        let mut r = Dfa::new(rev, DEFAULT_STATE_LIMIT);
         let got = f.find_end(text, from, false).unwrap().map(|e| {
             let s = r.find_start(text, e, from).unwrap().expect("reverse finds a start");
             (s, e)
         });
-        let pike = PikeVm::new(&fwd)
+        let pike = PikeVm::new(fwd)
             .search(text, from, false, false)
             .map(|s| (s[0].unwrap(), s[1].unwrap()));
         assert_eq!(got, pike, "{p:?} on {text:?} from {from}");
@@ -420,7 +421,7 @@ mod tests {
     #[test]
     fn class_table_covers_unicode() {
         let (fwd, _) = progs("[a-c☺]");
-        let d = Dfa::new(&fwd, 100);
+        let d = Dfa::new(fwd.clone(), 100);
         // classes: \0.., a..c, d..(☺-1), ☺, after ☺
         assert_eq!(d.class_count(), 5);
         assert_eq!(d.class('b'), d.class('a'));
@@ -432,7 +433,7 @@ mod tests {
     #[test]
     fn states_are_cached_and_reused() {
         let (fwd, _) = progs("[a-z]+ing");
-        let mut d = Dfa::new(&fwd, DEFAULT_STATE_LIMIT);
+        let mut d = Dfa::new(fwd.clone(), DEFAULT_STATE_LIMIT);
         let text = "the singing ringing thing ".repeat(50);
         let first = d.find_end(&text, 0, false).unwrap();
         let built = d.stats.states_built;
@@ -445,7 +446,7 @@ mod tests {
     fn exploding_patterns_wipe_the_cache_then_give_up() {
         // (a|b)*a(a|b){12} needs about 2^13 states
         let (fwd, _) = progs("(?:a|b)*a(?:a|b){12}c");
-        let mut d = Dfa::new(&fwd, 64);
+        let mut d = Dfa::new(fwd.clone(), 64);
         let mut seed = 12345u32;
         let text: String = (0..20_000)
             .map(|_| {
@@ -457,16 +458,16 @@ mod tests {
         assert!(d.stats.cache_clears > MAX_CLEARS);
         assert!(GaveUp.to_string().contains("cache"));
         // a bigger cache, or a short text, just works
-        let mut d = Dfa::new(&fwd, 1_000_000);
+        let mut d = Dfa::new(fwd.clone(), 1_000_000);
         assert_eq!(d.find_end(&text, 0, false), Ok(None));
-        let mut small = Dfa::new(&fwd, 64);
+        let mut small = Dfa::new(fwd.clone(), 64);
         assert_eq!(small.find_end("ab", 0, false), Ok(None));
     }
 
     #[test]
     fn a_wipe_mid_search_keeps_the_answer() {
         let (fwd, _) = progs("(?:a|b)*a(?:a|b){4}c");
-        let mut d = Dfa::new(&fwd, 8);
+        let mut d = Dfa::new(fwd.clone(), 8);
         let text = format!("{}abbbbc", "ab".repeat(3));
         assert_eq!(d.find_end(&text, 0, false), Ok(Some(text.len())));
         assert!(d.stats.cache_clears >= 1);
@@ -475,7 +476,7 @@ mod tests {
     #[test]
     fn reverse_search_respects_the_floor() {
         let (_, rev) = progs("a+");
-        let mut r = Dfa::new(&rev, DEFAULT_STATE_LIMIT);
+        let mut r = Dfa::new(rev.clone(), DEFAULT_STATE_LIMIT);
         assert_eq!(r.find_start("aaaa", 4, 0), Ok(Some(0)));
         assert_eq!(r.find_start("aaaa", 4, 2), Ok(Some(2)));
         assert_eq!(r.find_start("baaa", 4, 0), Ok(Some(1)));

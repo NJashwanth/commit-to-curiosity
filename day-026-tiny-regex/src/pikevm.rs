@@ -6,6 +6,7 @@
 use crate::classes::contains_in;
 use crate::compile::{Inst, Program};
 use crate::input::{char_at, look_matches};
+use std::sync::Arc;
 
 /// A set of pcs that remembers insertion order, with O(1) insert, lookup and clear.
 pub struct SparseSet {
@@ -62,27 +63,27 @@ enum Frame {
 }
 
 /// Reusable memory for searches with one program.
-pub struct PikeVm<'p> {
-    prog: &'p Program,
+pub struct PikeVm {
+    prog: Arc<Program>,
     clist: Threads,
     nlist: Threads,
     stack: Vec<Frame>,
     scratch: Vec<Option<usize>>,
 }
 
-impl<'p> PikeVm<'p> {
-    pub fn new(prog: &'p Program) -> PikeVm<'p> {
+impl PikeVm {
+    pub fn new(prog: Arc<Program>) -> PikeVm {
         let n = prog.insts.len();
         let threads = || Threads {
             set: SparseSet::new(n),
             caps: vec![None; n * prog.slots],
         };
         PikeVm {
-            prog,
             clist: threads(),
             nlist: threads(),
             stack: Vec::new(),
             scratch: vec![None; prog.slots],
+            prog,
         }
     }
 
@@ -105,7 +106,7 @@ impl<'p> PikeVm<'p> {
                 // a new thread starting here has the lowest priority
                 self.scratch.iter_mut().for_each(|s| *s = None);
                 let mut caps = std::mem::take(&mut self.scratch);
-                Self::add(self.prog, &mut self.stack, &mut self.clist, self.prog.start, pos, text, &mut caps);
+                Self::add(&self.prog, &mut self.stack, &mut self.clist, self.prog.start, pos, text, &mut caps);
                 self.scratch = caps;
             }
             if self.clist.set.is_empty() {
@@ -132,7 +133,7 @@ impl<'p> PikeVm<'p> {
                 if advance {
                     let mut caps = std::mem::take(&mut self.scratch);
                     caps.copy_from_slice(&self.clist.caps[pc * nslots..(pc + 1) * nslots]);
-                    Self::add(self.prog, &mut self.stack, &mut self.nlist, pc + 1, next, text, &mut caps);
+                    Self::add(&self.prog, &mut self.stack, &mut self.nlist, pc + 1, next, text, &mut caps);
                     self.scratch = caps;
                 }
             }
@@ -212,7 +213,8 @@ mod tests {
     fn both(pattern: &str, text: &str) -> Option<Groups> {
         let ast = parse(pattern).unwrap();
         let prog = compile(&ast.root, ast.groups).unwrap();
-        let pike = PikeVm::new(&prog).search(text, 0, false, false).map(|s| slots_to_groups(&s));
+        let prog = Arc::new(prog);
+        let pike = PikeVm::new(prog.clone()).search(text, 0, false, false).map(|s| slots_to_groups(&s));
         let bt = backtrack::search(&prog, text, 0, false, u64::MAX)
             .unwrap()
             .slots
@@ -282,8 +284,8 @@ mod tests {
     #[test]
     fn anchored_search() {
         let ast = parse("b+").unwrap();
-        let prog = compile(&ast.root, ast.groups).unwrap();
-        let mut vm = PikeVm::new(&prog);
+        let prog = Arc::new(compile(&ast.root, ast.groups).unwrap());
+        let mut vm = PikeVm::new(prog.clone());
         assert!(vm.search("abb", 0, true, false).is_none());
         assert_eq!(vm.search("abb", 1, true, false).unwrap()[..2], [Some(1), Some(3)]);
         assert_eq!(vm.search("abb", 1, false, true).unwrap()[..2], [Some(1), Some(2)]);
@@ -301,7 +303,7 @@ mod tests {
         let err = backtrack::search(&prog, &text, 0, false, 1_000_000).unwrap_err();
         assert_eq!(err.steps, 1_000_000);
         assert!(err.to_string().contains("1000000"));
-        let m = PikeVm::new(&prog).search(&text, 0, false, false).unwrap();
+        let m = PikeVm::new(Arc::new(prog)).search(&text, 0, false, false).unwrap();
         assert_eq!(m[..2], [Some(0), Some(n)]);
         // small n still finishes, and the step count grows fast
         let small = |n: usize| {

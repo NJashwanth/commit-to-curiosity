@@ -10,3 +10,6 @@ pub mod compile;
 pub mod dfa;
 pub mod input;
 pub mod pikevm;
+pub mod regex;
+
+pub use crate::regex::{Captures, Engine, Error, Match, Regex, RegexBuilder};
