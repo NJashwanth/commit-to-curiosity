@@ -495,10 +495,12 @@ impl Parser {
             'r' => '\r',
             'f' => '\u{C}',
             'v' => '\u{B}',
-            '0' => '\0',
             'a' => '\u{7}',
             'x' => return self.parse_hex(at),
-            c if c.is_ascii_punctuation() || c == ' ' => c,
+            c if (c.is_ascii_punctuation() && c != '<' && c != '>') || c == ' ' => c,
+            '0'..='9' => {
+                return Err(self.err_at(at, "backreferences and octal escapes are not supported"))
+            }
             _ => return Err(self.err_at(at, "unrecognized escape sequence")),
         })
     }
@@ -591,6 +593,10 @@ impl Parser {
                     continue;
                 }
                 self.pos = save;
+            }
+            if c == '[' {
+                // the regex crate reads this as a nested class; we keep it simple
+                return Err(self.err_at(pos, "nested classes are not supported; write \\[ for a literal '['"));
             }
             let lo = if c == '\\' {
                 let e = self
@@ -716,7 +722,7 @@ mod tests {
         assert_eq!(p("[\\d_]"), Node::Class(CharClass::digit().union(&CharClass::single('_'))));
         assert_eq!(p("[[:digit:]x]"), Node::Class(CharClass::digit().union(&CharClass::single('x'))));
         assert_eq!(p("[[:^digit:]]"), Node::Class(CharClass::digit().negate()));
-        assert_eq!(p("[[:x]"), Node::Class(CharClass::new(vec![(':', ':'), ('[', '['), ('x', 'x')])));
+        assert_eq!(p("[\\[:x]"), Node::Class(CharClass::new(vec![(':', ':'), ('[', '['), ('x', 'x')])));
         assert_eq!(p("[\\x41-\\x{43}]"), Node::Class(CharClass::new(vec![('A', 'C')])));
         assert_eq!(p("[\\]]"), Node::Class(CharClass::single(']')));
         assert_eq!(p("\\d"), Node::Class(CharClass::digit()));
@@ -725,8 +731,8 @@ mod tests {
         assert_eq!(p("\\D"), Node::Class(CharClass::digit().negate()));
         assert_eq!(p("\\s"), Node::Class(CharClass::space()));
         assert_eq!(p("\\."), Node::Literal('.'));
-        assert_eq!(p("\\n\\t\\r\\f\\v\\0\\a"), Node::Concat(
-            ['\n', '\t', '\r', '\u{C}', '\u{B}', '\0', '\u{7}'].iter().map(|&c| Node::Literal(c)).collect()
+        assert_eq!(p("\\n\\t\\r\\f\\v\\a"), Node::Concat(
+            ['\n', '\t', '\r', '\u{C}', '\u{B}', '\u{7}'].iter().map(|&c| Node::Literal(c)).collect()
         ));
         assert_eq!(p("\\x{263A}"), Node::Literal('☺'));
     }
@@ -791,6 +797,7 @@ mod tests {
         assert_eq!(err("a{1,x}").pos, 4);
         assert_eq!(err("a{1").pos, 3);
         assert_eq!(err("\\q").pos, 0);
+        assert!(err("(a)\\1").msg.contains("backreferences"));
         assert_eq!(err("a\\").pos, 1);
         assert_eq!(err("\\xZZ").pos, 0);
         assert_eq!(err("\\x{110000}").pos, 0);
@@ -803,6 +810,8 @@ mod tests {
         assert_eq!(err("(?P<ab").pos, 4);
         assert_eq!(err("(?P<a>x)(?P<a>y)").pos, 12);
         assert_eq!(err("[[:nope:]]").pos, 1);
+        assert_eq!(err("[[:x]").pos, 1);
+        assert_eq!(err("[a[]").pos, 2);
         assert_eq!(err("[a-\\d]").pos, 3);
         assert_eq!(err("[\\").pos, 0);
         assert_eq!(err("[a-\\").pos, 0);
