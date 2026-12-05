@@ -7,5 +7,6 @@ pub mod ast;
 pub mod backtrack;
 pub mod classes;
 pub mod compile;
+pub mod dfa;
 pub mod input;
 pub mod pikevm;
