@@ -91,10 +91,32 @@ pub fn run(
 ) -> i32 {
     match run_inner(args, stdin, open, out, err, is_tty) {
         Ok(code) => code,
-        Err(msg) => {
+        // like grep, stop quietly when the reader (say, `head`) goes away
+        Err(Failure::BrokenPipe) => 0,
+        Err(Failure::Msg(msg)) => {
             let _ = writeln!(err, "tgrep: {msg}");
             2
         }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Failure {
+    Msg(String),
+    BrokenPipe,
+}
+
+impl From<String> for Failure {
+    fn from(s: String) -> Failure {
+        Failure::Msg(s)
+    }
+}
+
+fn io(e: std::io::Error) -> Failure {
+    if e.kind() == std::io::ErrorKind::BrokenPipe {
+        Failure::BrokenPipe
+    } else {
+        Failure::Msg(e.to_string())
     }
 }
 
@@ -105,10 +127,10 @@ fn run_inner(
     out: &mut dyn Write,
     err: &mut dyn Write,
     is_tty: bool,
-) -> Result<i32, String> {
+) -> Result<i32, Failure> {
     let o = parse_args(args)?;
     if o.help {
-        writeln!(out, "{USAGE}").map_err(|e| e.to_string())?;
+        writeln!(out, "{USAGE}").map_err(io)?;
         return Ok(0);
     }
     let pattern = o.pattern.as_deref().ok_or_else(|| format!("missing PATTERN\n{USAGE}"))?;
@@ -121,7 +143,7 @@ fn run_inner(
         .engine(engine)
         .build()
         .map_err(|e| e.to_string())?;
-    let w = |r: std::io::Result<()>| r.map_err(|e| e.to_string());
+    let w = |r: std::io::Result<()>| r.map_err(io);
 
     if o.explain {
         w(writeln!(out, "pattern: {pattern}"))?;
@@ -172,7 +194,7 @@ fn run_inner(
         let mut lineno = 0usize;
         loop {
             buf.clear();
-            let n = reader.read_until(b'\n', &mut buf).map_err(|e| e.to_string())?;
+            let n = reader.read_until(b'\n', &mut buf).map_err(io)?;
             if n == 0 {
                 break;
             }
@@ -365,6 +387,28 @@ mod tests {
         assert!(out.starts_with("usage: tgrep"));
         let (_, out, _) = tgrep(&["-h"], "", false);
         assert!(out.contains("--explain"));
+    }
+
+    struct ClosedPipe;
+
+    impl Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "closed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_closed_pipe_ends_quietly() {
+        let open = |_: &str| -> std::io::Result<Box<dyn Read>> { Ok(Box::new(std::io::empty())) };
+        let mut err = Vec::new();
+        let args = ["a".to_string()];
+        let code = run(&args, &mut std::io::Cursor::new(b"a\n".to_vec()), &open, &mut ClosedPipe, &mut err, false);
+        assert_eq!(code, 0);
+        assert!(err.is_empty());
+        assert_eq!(io(std::io::Error::other("disk")), Failure::Msg("disk".into()));
     }
 
     #[test]
