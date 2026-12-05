@@ -6,6 +6,7 @@
 pub mod ast;
 pub mod backtrack;
 pub mod classes;
+pub mod cli;
 pub mod compile;
 pub mod dfa;
 pub mod input;

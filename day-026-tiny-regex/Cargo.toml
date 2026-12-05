@@ -6,9 +6,15 @@ authors = ["Jashwanth Neela"]
 license = "MIT"
 description = "A regex engine from scratch: parser, Thompson NFA, backtracker, Pike VM and a lazy DFA"
 
+default-run = "tgrep"
+
 [lib]
 name = "tiny_regex"
 path = "src/lib.rs"
+
+[[bin]]
+name = "tgrep"
+path = "src/main.rs"
 
 [dependencies]
 
