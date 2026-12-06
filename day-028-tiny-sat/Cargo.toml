@@ -1,0 +1,27 @@
+[package]
+name = "tiny-sat"
+version = "0.1.0"
+edition = "2021"
+authors = ["Jashwanth Neela"]
+license = "MIT"
+description = "A CDCL SAT solver from scratch: watched literals, 1UIP learning, VSIDS, restarts, DRAT proofs"
+
+default-run = "tsat"
+
+[lib]
+name = "tiny_sat"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tsat"
+path = "src/main.rs"
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+debug = false
