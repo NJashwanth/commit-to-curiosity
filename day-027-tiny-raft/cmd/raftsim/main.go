@@ -168,8 +168,8 @@ func printReport(w io.Writer, r *sim.Report, elapsed time.Duration) {
 	fmt.Fprintf(w, "  network       %d messages, %d dropped, %d duplicated, %d lost to crashes and partitions\n",
 		r.Messages, r.Dropped, r.Duplicated, r.Lost)
 	fmt.Fprintf(w, "  faults        %d crashes, %d partitions\n", r.Crashes, r.Partitions)
-	fmt.Fprintf(w, "  raft          %d leaders up to term %d, %d entries applied, %d durable writes\n",
-		r.Leaders, r.MaxTerm, r.Applied, r.Writes)
+	fmt.Fprintf(w, "  raft          %s up to term %d, %d entries applied, %d durable writes\n",
+		sim.Plural(r.Leaders, "leader"), r.MaxTerm, r.Applied, r.Writes)
 	fmt.Fprintf(w, "  snapshots     %d taken, %d sent to lagging followers\n", r.Snapshots, r.SnapsSent)
 	lin := "yes"
 	switch {
@@ -292,8 +292,8 @@ func cmdRejoin(args []string, stdout, stderr io.Writer) int {
 		s.Heal()
 		s.Advance(6000)
 		r := s.Finish()
-		fmt.Fprintf(stdout, "\npre-vote %s: n%d reached term %d while cut off; %d leaders, max term %d, p99 %dms\n",
-			map[bool]string{false: "off", true: "on"}[pv], victim, cutTerm, r.Leaders, r.MaxTerm, r.Percentile(0.99))
+		fmt.Fprintf(stdout, "\npre-vote %s: n%d reached term %d while cut off; %s, max term %d, p99 %dms\n",
+			map[bool]string{false: "off", true: "on"}[pv], victim, cutTerm, sim.Plural(r.Leaders, "leader"), r.MaxTerm, r.Percentile(0.99))
 		fmt.Fprintln(stdout, r.LaneChart(o.LaneMs))
 		if !r.OK() {
 			fmt.Fprintln(stdout, "VIOLATION:", r.Violation)

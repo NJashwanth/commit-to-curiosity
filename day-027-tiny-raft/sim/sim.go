@@ -441,8 +441,16 @@ func (r *Report) Summary() string {
 	case r.Linearizable.Unknown:
 		verdict = "ok (checker budget hit)"
 	}
-	return fmt.Sprintf("seed %d: %s, %d ops (%d pending), %d leaders, max term %d, p50 %dms p99 %dms",
-		r.Seed, verdict, r.Completed, r.Pending, r.Leaders, r.MaxTerm, r.Percentile(0.5), r.Percentile(0.99))
+	return fmt.Sprintf("seed %d: %s, %d ops (%d pending), %s, max term %d, p50 %dms p99 %dms",
+		r.Seed, verdict, r.Completed, r.Pending, Plural(r.Leaders, "leader"), r.MaxTerm, r.Percentile(0.5), r.Percentile(0.99))
+}
+
+// Plural formats a count with its noun, adding an s unless the count is 1.
+func Plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // LaneChart renders the lanes with a time ruler every second.

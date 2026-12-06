@@ -84,7 +84,7 @@ type Progress struct {
 	// SnapWait counts down the ticks before a snapshot that got no answer is
 	// sent again. Snapshots are big, so they are not resent every heartbeat.
 	SnapWait int
-	Active bool // heard from since the last quorum check
+	Active   bool // heard from since the last quorum check
 }
 
 // Node is one Raft server.

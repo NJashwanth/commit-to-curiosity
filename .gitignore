@@ -103,3 +103,7 @@ day-025-tiny-word2vec/data/
 day-025-tiny-word2vec/runs/
 day-025-tiny-word2vec/plots/
 *.npz
+
+# --- day-027 tiny-raft: coverage profile and built binary ---
+day-027-tiny-raft/coverage.out
+day-027-tiny-raft/raftsim
