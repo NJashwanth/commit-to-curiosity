@@ -81,6 +81,9 @@ type Progress struct {
 	// advancing Next before replies arrive.
 	Probe  bool
 	Paused bool // probe message in flight
+	// SnapWait counts down the ticks before a snapshot that got no answer is
+	// sent again. Snapshots are big, so they are not resent every heartbeat.
+	SnapWait int
 	Active bool // heard from since the last quorum check
 }
 
@@ -205,6 +208,11 @@ func (n *Node) Tick() {
 func (n *Node) tickHeartbeat() {
 	n.heartbeatElapsed++
 	n.electionElapsed++
+	for _, pr := range n.prs {
+		if pr.SnapWait > 0 {
+			pr.SnapWait--
+		}
+	}
 	if n.cfg.CheckQuorum && n.electionElapsed >= n.cfg.ElectionTick {
 		n.electionElapsed = 0
 		if !n.quorumActive() {
@@ -215,7 +223,9 @@ func (n *Node) tickHeartbeat() {
 	if n.heartbeatElapsed >= n.cfg.HeartbeatTick {
 		n.heartbeatElapsed = 0
 		for _, pr := range n.prs {
-			pr.Paused = false
+			if pr.SnapWait == 0 {
+				pr.Paused = false
+			}
 		}
 		n.bcastAppend()
 	}

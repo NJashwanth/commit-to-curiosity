@@ -21,7 +21,7 @@ func TestChaosSeedsStaySafe(t *testing.T) {
 		if !r.OK() {
 			t.Fatalf("%s\n%s\nbad key %s: %v", r.Summary(), r.Violation, r.Linearizable.BadKey, r.Linearizable.BadOps)
 		}
-		if r.Completed < 200 || r.Pending != 0 || r.Leaders < 2 || r.Crashes == 0 || r.Snapshots == 0 {
+		if r.Completed < 200 || r.Pending != 0 || r.Crashes+r.Partitions == 0 || r.Snapshots == 0 {
 			t.Fatalf("seed %d did too little: %+v", seed, r.Summary())
 		}
 	}

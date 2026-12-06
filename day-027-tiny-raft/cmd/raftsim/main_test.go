@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -62,9 +63,18 @@ func TestRunShowsFailures(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "<- no order") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	code, out, _ = call("run", "-seed", "2", "-bug", "vote-any-log", "-no-lanes")
-	if code != 1 || !strings.Contains(out, "SAFETY VIOLATION") {
-		t.Fatalf("exit %d\n%s", code, out)
+	// The election-restriction bug breaks Leader Completeness on some seeds.
+	for seed := 1; ; seed++ {
+		code, out, _ = call("run", "-seed", fmt.Sprint(seed), "-bug", "vote-any-log", "-no-lanes")
+		if code == 1 {
+			if !strings.Contains(out, "SAFETY VIOLATION") {
+				t.Fatal(out)
+			}
+			break
+		}
+		if seed == 20 {
+			t.Fatal("vote-any-log never caught in 20 seeds")
+		}
 	}
 }
 

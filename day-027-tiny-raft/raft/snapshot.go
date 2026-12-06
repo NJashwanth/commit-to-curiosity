@@ -24,6 +24,7 @@ func (n *Node) sendSnapshot(id NodeID) {
 	pr := n.prs[id]
 	pr.Probe = true
 	pr.Paused = true
+	pr.SnapWait = n.cfg.ElectionTick
 }
 
 // handleSnapshot is the follower side of InstallSnapshot.

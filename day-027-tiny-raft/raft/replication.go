@@ -118,6 +118,7 @@ func (n *Node) stepLeader(m Message) {
 	}
 	pr.Active = true
 	pr.Paused = false
+	pr.SnapWait = 0
 	if m.Reject {
 		next := m.ConflictIndex
 		if m.ConflictTerm != 0 {

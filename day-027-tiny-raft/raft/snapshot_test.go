@@ -32,9 +32,18 @@ func TestLaggingFollowerGetsSnapshot(t *testing.T) {
 	for _, id := range []NodeID{1, 2} {
 		tn.nodes[id].Compact(4, []byte("abc"))
 	}
+	// n3 comes back but every snapshot to it is lost for 25 ticks: the
+	// leader resends once per election timeout, not once per heartbeat.
 	tn.start(3)
+	tn.drop = func(m Message) bool { return m.Type == MsgSnap }
 	tn.sent = nil
-	tn.tick(3)
+	tn.tick(25)
+	if got := tn.countSent(MsgSnap); got < 2 || got > 3 {
+		t.Fatalf("snapshots sent in 25 ticks of loss: %d", got)
+	}
+	tn.drop = nil
+	tn.sent = nil
+	tn.tick(11)
 	if tn.countSent(MsgSnap) != 1 {
 		t.Fatalf("snapshots sent: %d", tn.countSent(MsgSnap))
 	}
