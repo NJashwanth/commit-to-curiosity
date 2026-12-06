@@ -144,3 +144,24 @@ func TestRandomSequentialHistories(t *testing.T) {
 		t.Fatal("zero result")
 	}
 }
+
+func TestFirstFailure(t *testing.T) {
+	ok := []Operation{put(1, "x", "1", 0, 1), get(2, "x", "1", 2, 3)}
+	if FirstFailure(ok) != -1 {
+		t.Fatal("linearizable history has no failure")
+	}
+	h := []Operation{
+		put(1, "x", "1", 0, 1),
+		app(1, "x", "a", 2, 3),
+		get(2, "x", "1a", 4, 5),
+		get(2, "x", "1aa", 6, 7), // the append showed up twice
+		put(1, "x", "2", 8, 9),
+		get(2, "x", "2", 10, 11),
+	}
+	if got := FirstFailure(h); got != 3 {
+		t.Fatalf("first failure at %d", got)
+	}
+	if got := FirstFailure([]Operation{get(1, "x", "?", 0, 1)}); got != 0 {
+		t.Fatalf("single bad op at %d", got)
+	}
+}

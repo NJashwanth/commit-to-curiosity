@@ -235,3 +235,34 @@ func checkKey(ops []Operation) (ok bool, explored int, unknown bool) {
 	}
 	return true, explored, false
 }
+
+// FirstFailure takes the operations of one key sorted by call time (as in
+// Result.BadOps) and returns the index of the operation whose arrival first
+// makes the history impossible: the shortest prefix by call time that cannot
+// be linearized ends there. It returns -1 if every prefix is fine. A prefix
+// leaves out operations that started later, which could in rare cases be what
+// justified an earlier read, so treat the answer as a pointer to where to
+// look rather than as proof.
+func FirstFailure(ops []Operation) int {
+	lo, hi := 1, len(ops)
+	if ok, _, _ := checkKey(ops); ok {
+		return -1
+	}
+	// Binary search for the shortest failing prefix, assuming failures persist
+	// as the prefix grows; confirm with a linear step back at the end.
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if ok, _, _ := checkKey(ops[:mid]); ok {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	for lo > 1 {
+		if ok, _, _ := checkKey(ops[:lo-1]); ok {
+			break
+		}
+		lo--
+	}
+	return lo - 1
+}
