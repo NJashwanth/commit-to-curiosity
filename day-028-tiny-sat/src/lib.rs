@@ -3,8 +3,10 @@
 pub mod brute;
 pub mod cnf;
 pub mod dpll;
+pub mod heap;
 pub mod lit;
 pub mod rng;
+pub mod solver;
 
 pub use cnf::Cnf;
 pub use lit::{Lit, Var};
