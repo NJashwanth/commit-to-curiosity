@@ -4,6 +4,7 @@ pub mod brute;
 pub mod cnf;
 pub mod dpll;
 pub mod drat;
+pub mod encode;
 pub mod heap;
 pub mod lit;
 pub mod proof;
