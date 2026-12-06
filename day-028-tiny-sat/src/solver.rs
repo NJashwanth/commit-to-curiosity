@@ -2,7 +2,9 @@
 //!
 //! Conflict-driven clause learning in the MiniSat tradition: unit propagation
 //! over two watched literals with blocking literals, first-UIP conflict
-//! analysis, non-chronological backjumping, and VSIDS branching on a heap.
+//! analysis with recursive clause minimization, non-chronological
+//! backjumping, VSIDS branching on a heap with phase saving, Luby restarts,
+//! and a learnt clause database trimmed by LBD (glue) and activity.
 
 use crate::cnf::Cnf;
 use crate::heap::VarHeap;
@@ -18,11 +20,36 @@ pub struct Config {
     pub var_decay: f64,
     /// Give up with `Unknown` after this many conflicts.
     pub max_conflicts: Option<u64>,
+    /// Restart on the Luby sequence times `restart_unit` conflicts.
+    pub restarts: bool,
+    pub restart_unit: u64,
+    /// Branch on each variable's last value instead of always false.
+    pub phase_saving: bool,
+    /// Drop learnt literals implied by the rest of the clause.
+    pub minimize: bool,
+    /// Periodically delete half of the less useful learnt clauses.
+    pub reduce_db: bool,
+    /// Conflicts before the first reduction; each later gap grows by `reduce_inc`.
+    pub first_reduce: u64,
+    pub reduce_inc: u64,
+    /// Learnt clause activity decay.
+    pub clause_decay: f64,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { var_decay: 0.95, max_conflicts: None }
+        Config {
+            var_decay: 0.95,
+            max_conflicts: None,
+            restarts: true,
+            restart_unit: 100,
+            phase_saving: true,
+            minimize: true,
+            reduce_db: true,
+            first_reduce: 2000,
+            reduce_inc: 300,
+            clause_decay: 0.999,
+        }
     }
 }
 
@@ -34,6 +61,11 @@ pub struct Stats {
     pub conflicts: u64,
     pub learnt_clauses: u64,
     pub learnt_literals: u64,
+    /// Literals removed from learnt clauses by minimization.
+    pub minimized_literals: u64,
+    pub restarts: u64,
+    pub reductions: u64,
+    pub deleted_clauses: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -48,6 +80,10 @@ struct Watcher {
 struct Clause {
     lits: Vec<Lit>,
     learnt: bool,
+    deleted: bool,
+    /// Literal block distance: distinct decision levels when learnt (lower is better).
+    lbd: u32,
+    activity: f64,
 }
 
 #[inline]
@@ -76,8 +112,15 @@ pub struct Solver {
     qhead: usize,
     activity: Vec<f64>,
     var_inc: f64,
+    cla_inc: f64,
     heap: VarHeap,
+    polarity: Vec<bool>,
     seen: Vec<bool>,
+    analyze_stack: Vec<Lit>,
+    analyze_clear: Vec<Lit>,
+    level_stamp: Vec<u64>,
+    stamp: u64,
+    next_reduce: u64,
     ok: bool,
     model: Vec<bool>,
 }
@@ -98,8 +141,15 @@ impl Solver {
             qhead: 0,
             activity: Vec::new(),
             var_inc: 1.0,
+            cla_inc: 1.0,
             heap: VarHeap::new(),
+            polarity: Vec::new(),
             seen: Vec::new(),
+            analyze_stack: Vec::new(),
+            analyze_clear: Vec::new(),
+            level_stamp: vec![0],
+            stamp: 0,
+            next_reduce: 0,
             ok: true,
             model: Vec::new(),
         }
@@ -137,7 +187,9 @@ impl Solver {
         self.level.push(0);
         self.reason.push(None);
         self.activity.push(0.0);
+        self.polarity.push(false);
         self.seen.push(false);
+        self.level_stamp.push(0);
         self.heap.insert(v, &self.activity);
         v
     }
@@ -188,18 +240,32 @@ impl Solver {
                 }
             }
             _ => {
-                self.attach(c, false);
+                self.attach(c, false, 0);
             }
         }
         self.ok
     }
 
-    fn attach(&mut self, lits: Vec<Lit>, learnt: bool) -> CRef {
+    fn attach(&mut self, lits: Vec<Lit>, learnt: bool, lbd: u32) -> CRef {
         let cref = self.clauses.len() as CRef;
         self.watches[lits[0].index()].push(Watcher { cref, blocker: lits[1] });
         self.watches[lits[1].index()].push(Watcher { cref, blocker: lits[0] });
-        self.clauses.push(Clause { lits, learnt });
+        self.clauses.push(Clause { lits, learnt, deleted: false, lbd, activity: 0.0 });
         cref
+    }
+
+    /// Number of distinct decision levels among `lits`.
+    fn compute_lbd(&mut self, lits: &[Lit]) -> u32 {
+        self.stamp += 1;
+        let mut n = 0;
+        for l in lits {
+            let lv = self.level[l.var() as usize] as usize;
+            if self.level_stamp[lv] != self.stamp {
+                self.level_stamp[lv] = self.stamp;
+                n += 1;
+            }
+        }
+        n
     }
 
     fn enqueue(&mut self, l: Lit, reason: Option<CRef>) {
@@ -285,6 +351,17 @@ impl Solver {
         self.heap.increased(v as Var, &self.activity);
     }
 
+    fn bump_clause(&mut self, cref: CRef) {
+        let c = &mut self.clauses[cref as usize];
+        c.activity += self.cla_inc;
+        if c.activity > 1e20 {
+            for c in self.clauses.iter_mut().filter(|c| c.learnt) {
+                c.activity *= 1e-20;
+            }
+            self.cla_inc *= 1e-20;
+        }
+    }
+
     /// First-UIP conflict analysis. Returns the learnt clause, with the
     /// asserting literal first and a literal of the backjump level second,
     /// and the level to backjump to.
@@ -295,6 +372,20 @@ impl Solver {
         let mut index = self.trail.len();
         let dl = self.decision_level();
         loop {
+            if self.clauses[confl as usize].learnt {
+                self.bump_clause(confl);
+                // Glucose: a learnt clause that keeps showing up in conflicts
+                // gets its glue refreshed, which can protect it from deletion.
+                if self.clauses[confl as usize].lbd > 2 {
+                    let lits = std::mem::take(&mut self.clauses[confl as usize].lits);
+                    let lbd = self.compute_lbd(&lits);
+                    let c = &mut self.clauses[confl as usize];
+                    c.lits = lits;
+                    if lbd + 1 < c.lbd {
+                        c.lbd = lbd;
+                    }
+                }
+            }
             let start = usize::from(p.is_some());
             let len = self.clauses[confl as usize].lits.len();
             for k in start..len {
@@ -326,8 +417,32 @@ impl Solver {
             confl = self.reason[pl.var() as usize].expect("implied literal has a reason");
         }
         learnt[0] = !p.unwrap();
-        for l in &learnt[1..] {
-            self.seen[l.var() as usize] = false;
+        if self.config.minimize {
+            let mut abstract_levels = 0u32;
+            for l in &learnt[1..] {
+                abstract_levels |= self.abstract_level(l.var());
+            }
+            self.analyze_clear.clear();
+            self.analyze_clear.extend_from_slice(&learnt[1..]);
+            let before = learnt.len();
+            let mut j = 1;
+            for i in 1..learnt.len() {
+                let l = learnt[i];
+                if self.reason[l.var() as usize].is_none() || !self.lit_redundant(l, abstract_levels) {
+                    learnt[j] = l;
+                    j += 1;
+                }
+            }
+            learnt.truncate(j);
+            self.stats.minimized_literals += (before - j) as u64;
+            for i in 0..self.analyze_clear.len() {
+                let v = self.analyze_clear[i].var() as usize;
+                self.seen[v] = false;
+            }
+        } else {
+            for l in &learnt[1..] {
+                self.seen[l.var() as usize] = false;
+            }
         }
         let bt = if learnt.len() == 1 {
             0
@@ -344,6 +459,75 @@ impl Solver {
         (learnt, bt)
     }
 
+    fn abstract_level(&self, v: Var) -> u32 {
+        1 << (self.level[v as usize] & 31)
+    }
+
+    /// True when `p` is implied by literals already in the learnt clause
+    /// (MiniSat's recursive minimization). Marks what it visits as seen and
+    /// records it in `analyze_clear`, rolling back on failure.
+    fn lit_redundant(&mut self, p: Lit, abstract_levels: u32) -> bool {
+        self.analyze_stack.clear();
+        self.analyze_stack.push(p);
+        let top = self.analyze_clear.len();
+        while let Some(q) = self.analyze_stack.pop() {
+            let cr = self.reason[q.var() as usize].unwrap() as usize;
+            for k in 1..self.clauses[cr].lits.len() {
+                let l = self.clauses[cr].lits[k];
+                let v = l.var() as usize;
+                if !self.seen[v] && self.level[v] > 0 {
+                    if self.reason[v].is_some() && self.abstract_level(l.var()) & abstract_levels != 0 {
+                        self.seen[v] = true;
+                        self.analyze_stack.push(l);
+                        self.analyze_clear.push(l);
+                    } else {
+                        for i in top..self.analyze_clear.len() {
+                            let v = self.analyze_clear[i].var() as usize;
+                            self.seen[v] = false;
+                        }
+                        self.analyze_clear.truncate(top);
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn locked(&self, cref: CRef) -> bool {
+        let c0 = self.clauses[cref as usize].lits[0];
+        self.reason[c0.var() as usize] == Some(cref) && lit_value(&self.assigns, c0) == 1
+    }
+
+    /// Deletes half of the learnt clauses, worst first: highest glue, then
+    /// lowest activity. Glue clauses (LBD <= 2) and reasons are kept.
+    fn reduce_db(&mut self) {
+        let mut cands: Vec<CRef> = (0..self.clauses.len() as CRef)
+            .filter(|&cr| {
+                let c = &self.clauses[cr as usize];
+                c.learnt && !c.deleted && c.lbd > 2 && !self.locked(cr)
+            })
+            .collect();
+        cands.sort_by(|&a, &b| {
+            let (ca, cb) = (&self.clauses[a as usize], &self.clauses[b as usize]);
+            cb.lbd.cmp(&ca.lbd).then(ca.activity.partial_cmp(&cb.activity).unwrap())
+        });
+        let kill = cands.len() / 2;
+        for &cr in &cands[..kill] {
+            let c = &mut self.clauses[cr as usize];
+            c.deleted = true;
+            c.lits = Vec::new();
+        }
+        if kill > 0 {
+            let clauses = &self.clauses;
+            for ws in self.watches.iter_mut() {
+                ws.retain(|w| !clauses[w.cref as usize].deleted);
+            }
+        }
+        self.stats.reductions += 1;
+        self.stats.deleted_clauses += kill as u64;
+    }
+
     fn cancel_until(&mut self, level: u32) {
         if self.decision_level() <= level {
             return;
@@ -351,6 +535,9 @@ impl Solver {
         let lim = self.trail_lim[level as usize];
         for i in (lim..self.trail.len()).rev() {
             let v = self.trail[i].var();
+            if self.config.phase_saving {
+                self.polarity[v as usize] = self.assigns[v as usize] == 1;
+            }
             self.assigns[v as usize] = 0;
             self.reason[v as usize] = None;
             self.heap.insert(v, &self.activity);
@@ -363,7 +550,7 @@ impl Solver {
     fn pick_branch(&mut self) -> Option<Lit> {
         while let Some(v) = self.heap.pop_max(&self.activity) {
             if self.assigns[v as usize] == 0 {
-                return Some(Lit::neg(v));
+                return Some(Lit::new(v, !self.polarity[v as usize]));
             }
         }
         None
@@ -376,6 +563,11 @@ impl Solver {
             return SolveResult::Unsat;
         }
         let budget = self.config.max_conflicts.map(|m| self.stats.conflicts + m);
+        if self.next_reduce == 0 {
+            self.next_reduce = self.config.first_reduce;
+        }
+        let mut restart_limit = self.restart_limit();
+        let mut since_restart = 0u64;
         loop {
             if let Some(confl) = self.propagate() {
                 self.stats.conflicts += 1;
@@ -383,7 +575,9 @@ impl Solver {
                     self.ok = false;
                     return SolveResult::Unsat;
                 }
+                since_restart += 1;
                 let (learnt, bt) = self.analyze(confl);
+                let lbd = self.compute_lbd(&learnt);
                 self.cancel_until(bt);
                 self.stats.learnt_clauses += 1;
                 self.stats.learnt_literals += learnt.len() as u64;
@@ -391,15 +585,28 @@ impl Solver {
                     self.enqueue(learnt[0], None);
                 } else {
                     let first = learnt[0];
-                    let cref = self.attach(learnt, true);
+                    let cref = self.attach(learnt, true, lbd);
+                    self.bump_clause(cref);
                     self.enqueue(first, Some(cref));
                 }
                 self.var_inc /= self.config.var_decay;
+                self.cla_inc /= self.config.clause_decay;
                 if budget.is_some_and(|b| self.stats.conflicts >= b) {
                     self.cancel_until(0);
                     return SolveResult::Unknown;
                 }
             } else {
+                if self.config.restarts && since_restart >= restart_limit {
+                    self.cancel_until(0);
+                    self.stats.restarts += 1;
+                    since_restart = 0;
+                    restart_limit = self.restart_limit();
+                }
+                if self.config.reduce_db && self.stats.conflicts >= self.next_reduce {
+                    self.reduce_db();
+                    self.next_reduce =
+                        self.stats.conflicts + self.config.first_reduce + self.config.reduce_inc * self.stats.reductions;
+                }
                 match self.pick_branch() {
                     None => {
                         self.model = self.assigns.iter().map(|&a| a == 1).collect();
@@ -416,6 +623,10 @@ impl Solver {
         }
     }
 
+    fn restart_limit(&self) -> u64 {
+        (luby(2.0, self.stats.restarts) * self.config.restart_unit as f64) as u64
+    }
+
     /// The last model found.
     pub fn model(&self) -> &[bool] {
         &self.model
@@ -423,8 +634,25 @@ impl Solver {
 
     /// Number of learnt clauses currently kept.
     pub fn num_learnts(&self) -> usize {
-        self.clauses.iter().filter(|c| c.learnt).count()
+        self.clauses.iter().filter(|c| c.learnt && !c.deleted).count()
     }
+}
+
+/// The Luby sequence 1 1 2 1 1 2 4 1 1 2 1 1 2 4 8 ..., as `y^k` for the
+/// `x`-th term (0-based). Restart gaps follow it because it is within a log
+/// factor of the best schedule for any run time distribution.
+pub fn luby(y: f64, mut x: u64) -> f64 {
+    let (mut size, mut seq) = (1u64, 0i32);
+    while size < x + 1 {
+        seq += 1;
+        size = 2 * size + 1;
+    }
+    while size - 1 != x {
+        size = (size - 1) >> 1;
+        seq -= 1;
+        x %= size;
+    }
+    y.powi(seq)
 }
 
 /// Convenience: solve a formula with the default configuration.
@@ -573,6 +801,74 @@ mod tests {
         assert_eq!(s.solve(), SolveResult::Unsat);
         assert!(s.num_learnts() > 0);
         assert!(s.stats.learnt_literals >= s.stats.learnt_clauses);
+    }
+
+    fn every_config() -> Vec<Config> {
+        let mut out = Vec::new();
+        for mask in 0..16u32 {
+            out.push(Config {
+                restarts: mask & 1 != 0,
+                phase_saving: mask & 2 != 0,
+                minimize: mask & 4 != 0,
+                reduce_db: mask & 8 != 0,
+                restart_unit: 3,
+                first_reduce: 5,
+                reduce_inc: 2,
+                ..Config::default()
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn every_feature_combination_is_sound() {
+        let mut rng = Rng::new(4);
+        for cfg in every_config() {
+            for _ in 0..120 {
+                let n = 4 + rng.below(9) as usize;
+                let m = 2 * n + rng.below(3 * n as u64) as usize;
+                let cnf = random_cnf(&mut rng, n, m, 4);
+                check(&cnf, &Solver::from_cnf(&cnf, cfg.clone()).solve());
+            }
+        }
+    }
+
+    #[test]
+    fn restarts_reductions_and_minimization_happen() {
+        let mut rng = Rng::new(9);
+        let n = 60;
+        let mut cnf = Cnf::new(n);
+        for _ in 0..255 {
+            let c: Vec<Lit> = (0..3).map(|_| Lit::new(rng.below(n as u64) as u32, rng.coin())).collect();
+            cnf.add(&c);
+        }
+        let cfg = Config { restart_unit: 5, first_reduce: 50, reduce_inc: 10, ..Config::default() };
+        let mut s = Solver::from_cnf(&cnf, cfg);
+        let r = s.solve();
+        if let SolveResult::Sat(m) = &r {
+            assert!(cnf.is_satisfied_by(m));
+        }
+        assert!(s.stats.restarts > 0, "{:?}", s.stats);
+        assert!(s.stats.reductions > 0 && s.stats.deleted_clauses > 0, "{:?}", s.stats);
+        assert!(s.stats.minimized_literals > 0, "{:?}", s.stats);
+        assert!(s.num_learnts() as u64 <= s.stats.learnt_clauses);
+    }
+
+    #[test]
+    fn luby_sequence() {
+        let seq: Vec<f64> = (0..15).map(|i| luby(2.0, i)).collect();
+        assert_eq!(seq, vec![1., 1., 2., 1., 1., 2., 4., 1., 1., 2., 1., 1., 2., 4., 8.]);
+    }
+
+    #[test]
+    fn clause_activity_rescales() {
+        let mut s = Solver::new(Config::default());
+        s.add_clause(&[Lit::pos(0), Lit::pos(1)]);
+        let cref = s.attach(vec![Lit::pos(0), Lit::neg(1)], true, 3);
+        s.cla_inc = 1e21;
+        s.bump_clause(cref);
+        assert!(s.clauses[cref as usize].activity <= 1e20);
+        assert!(s.cla_inc < 1e2);
     }
 
     #[test]
