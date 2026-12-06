@@ -1,6 +1,7 @@
 //! tiny-sat: a CDCL SAT solver from scratch.
 
 pub mod brute;
+pub mod cli;
 pub mod cnf;
 pub mod dpll;
 pub mod drat;

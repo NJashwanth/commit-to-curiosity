@@ -21,6 +21,8 @@ pub struct Config {
     pub var_decay: f64,
     /// Give up with `Unknown` after this many conflicts.
     pub max_conflicts: Option<u64>,
+    /// Give up with `Unknown` after this much wall time (checked every 64 conflicts).
+    pub max_seconds: Option<f64>,
     /// Restart on the Luby sequence times `restart_unit` conflicts.
     pub restarts: bool,
     pub restart_unit: u64,
@@ -42,6 +44,7 @@ impl Default for Config {
         Config {
             var_decay: 0.95,
             max_conflicts: None,
+            max_seconds: None,
             restarts: true,
             restart_unit: 100,
             phase_saving: true,
@@ -592,6 +595,7 @@ impl Solver {
             return SolveResult::Unsat;
         }
         let budget = self.config.max_conflicts.map(|m| self.stats.conflicts + m);
+        let started = std::time::Instant::now();
         if self.next_reduce == 0 {
             self.next_reduce = self.config.first_reduce;
         }
@@ -622,7 +626,9 @@ impl Solver {
                 }
                 self.var_inc /= self.config.var_decay;
                 self.cla_inc /= self.config.clause_decay;
-                if budget.is_some_and(|b| self.stats.conflicts >= b) {
+                let out_of_time = self.stats.conflicts % 64 == 0
+                    && self.config.max_seconds.is_some_and(|t| started.elapsed().as_secs_f64() >= t);
+                if out_of_time || budget.is_some_and(|b| self.stats.conflicts >= b) {
                     self.cancel_until(0);
                     return SolveResult::Unknown;
                 }
@@ -968,6 +974,14 @@ mod tests {
         s.bump_clause(cref);
         assert!(s.clauses[cref as usize].activity <= 1e20);
         assert!(s.cla_inc < 1e2);
+    }
+
+    #[test]
+    fn time_budget_returns_unknown() {
+        let cnf = crate::encode::pigeonhole(9);
+        let mut s = Solver::from_cnf(&cnf, Config { max_seconds: Some(0.0), ..Config::default() });
+        assert_eq!(s.solve(), SolveResult::Unknown);
+        assert_eq!(s.stats.conflicts, 64);
     }
 
     #[test]
