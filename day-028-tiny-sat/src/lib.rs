@@ -3,8 +3,10 @@
 pub mod brute;
 pub mod cnf;
 pub mod dpll;
+pub mod drat;
 pub mod heap;
 pub mod lit;
+pub mod proof;
 pub mod rng;
 pub mod solver;
 

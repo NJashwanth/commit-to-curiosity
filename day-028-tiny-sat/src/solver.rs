@@ -9,6 +9,7 @@
 use crate::cnf::Cnf;
 use crate::heap::VarHeap;
 use crate::lit::{Lit, Var};
+use crate::proof::ProofWriter;
 use crate::SolveResult;
 
 type CRef = u32;
@@ -121,6 +122,7 @@ pub struct Solver {
     level_stamp: Vec<u64>,
     stamp: u64,
     next_reduce: u64,
+    proof: Option<ProofWriter>,
     ok: bool,
     model: Vec<bool>,
 }
@@ -150,6 +152,7 @@ impl Solver {
             level_stamp: vec![0],
             stamp: 0,
             next_reduce: 0,
+            proof: None,
             ok: true,
             model: Vec::new(),
         }
@@ -165,6 +168,22 @@ impl Solver {
             }
         }
         s
+    }
+
+    /// Starts logging a DRAT proof. Call before adding clauses.
+    pub fn set_proof(&mut self, w: ProofWriter) {
+        self.proof = Some(w);
+    }
+
+    /// Stops logging and hands the writer back.
+    pub fn take_proof(&mut self) -> Option<ProofWriter> {
+        self.proof.take()
+    }
+
+    fn log_add(&mut self, lits: &[Lit]) {
+        if let Some(p) = self.proof.as_mut() {
+            p.add(lits);
+        }
     }
 
     pub fn num_vars(&self) -> usize {
@@ -228,7 +247,13 @@ impl Solver {
         if c.iter().any(|&l| lit_value(&self.assigns, l) == 1) {
             return true; // already satisfied by a top-level fact
         }
+        let before = c.len();
         c.retain(|&l| lit_value(&self.assigns, l) == 0);
+        if c.len() < before {
+            // The shortened clause follows from the original plus top-level
+            // facts; log it so the proof can use it.
+            self.log_add(&c);
+        }
         match c.len() {
             0 => {
                 self.ok = false;
@@ -236,6 +261,7 @@ impl Solver {
             1 => {
                 self.enqueue(c[0], None);
                 if self.propagate().is_some() {
+                    self.log_add(&[]);
                     self.ok = false;
                 }
             }
@@ -516,7 +542,10 @@ impl Solver {
         for &cr in &cands[..kill] {
             let c = &mut self.clauses[cr as usize];
             c.deleted = true;
-            c.lits = Vec::new();
+            let lits = std::mem::take(&mut c.lits);
+            if let Some(p) = self.proof.as_mut() {
+                p.delete(&lits);
+            }
         }
         if kill > 0 {
             let clauses = &self.clauses;
@@ -572,6 +601,7 @@ impl Solver {
             if let Some(confl) = self.propagate() {
                 self.stats.conflicts += 1;
                 if self.decision_level() == 0 {
+                    self.log_add(&[]);
                     self.ok = false;
                     return SolveResult::Unsat;
                 }
@@ -581,6 +611,7 @@ impl Solver {
                 self.cancel_until(bt);
                 self.stats.learnt_clauses += 1;
                 self.stats.learnt_literals += learnt.len() as u64;
+                self.log_add(&learnt);
                 if learnt.len() == 1 {
                     self.enqueue(learnt[0], None);
                 } else {
@@ -852,6 +883,74 @@ mod tests {
         assert!(s.stats.reductions > 0 && s.stats.deleted_clauses > 0, "{:?}", s.stats);
         assert!(s.stats.minimized_literals > 0, "{:?}", s.stats);
         assert!(s.num_learnts() as u64 <= s.stats.learnt_clauses);
+    }
+
+    fn solve_with_proof(cnf: &Cnf, cfg: Config) -> (SolveResult, String) {
+        let buf = crate::proof::SharedBuf::new();
+        let mut s = Solver::new(cfg);
+        s.set_proof(ProofWriter::new(Box::new(buf.clone())));
+        s.reserve_vars(cnf.num_vars);
+        for c in &cnf.clauses {
+            if !s.add_clause(c) {
+                break;
+            }
+        }
+        let r = s.solve();
+        s.take_proof().unwrap().finish().unwrap();
+        (r, buf.contents())
+    }
+
+    #[test]
+    fn every_unsat_answer_comes_with_a_valid_proof() {
+        let mut rng = Rng::new(6);
+        let mut unsat = 0;
+        for (i, cfg) in every_config().into_iter().cycle().take(64).enumerate() {
+            for _ in 0..25 {
+                let n = 5 + rng.below(10) as usize;
+                let m = 3 * n + rng.below(2 * n as u64) as usize;
+                let cnf = random_cnf(&mut rng, n, m, 3 + i % 2);
+                let (r, proof) = solve_with_proof(&cnf, cfg.clone());
+                check(&cnf, &r);
+                if r == SolveResult::Unsat {
+                    unsat += 1;
+                    crate::drat::check(&cnf, &proof).unwrap_or_else(|e| panic!("{e}\n{cnf:?}\n{proof}"));
+                }
+            }
+        }
+        assert!(unsat > 200, "{unsat}");
+    }
+
+    #[test]
+    fn proofs_with_deletions_still_check() {
+        let mut rng = Rng::new(8);
+        let n = 70;
+        let mut cnf = Cnf::new(n);
+        for _ in 0..350 {
+            let c: Vec<Lit> = (0..3).map(|_| Lit::new(rng.below(n as u64) as u32, rng.coin())).collect();
+            cnf.add(&c);
+        }
+        let cfg = Config { first_reduce: 20, reduce_inc: 5, restart_unit: 10, ..Config::default() };
+        let (r, proof) = solve_with_proof(&cnf, cfg);
+        assert_eq!(r, SolveResult::Unsat);
+        let report = crate::drat::check(&cnf, &proof).unwrap();
+        assert!(report.deletions > 0 && report.lemmas > 20, "{report:?}");
+        // a tampered proof is caught: a lemma over a fresh variable cannot follow
+        let tampered = format!("999 0\n{proof}");
+        assert_eq!(crate::drat::check(&cnf, &tampered).unwrap_err(), crate::drat::CheckError::NotRup { line: 1, lemma: vec![999] });
+    }
+
+    #[test]
+    fn proof_logs_shortened_inputs_and_top_level_conflicts() {
+        let mut cnf = Cnf::new(3);
+        cnf.add_dimacs(&[1]);
+        cnf.add_dimacs(&[-1, 2, 3]);
+        cnf.add_dimacs(&[-2]);
+        cnf.add_dimacs(&[-3, -1]);
+        let (r, proof) = solve_with_proof(&cnf, Config::default());
+        assert_eq!(r, SolveResult::Unsat);
+        assert!(proof.contains("2 3 0"), "{proof}");
+        assert!(proof.ends_with("0\n"));
+        crate::drat::check(&cnf, &proof).unwrap();
     }
 
     #[test]
