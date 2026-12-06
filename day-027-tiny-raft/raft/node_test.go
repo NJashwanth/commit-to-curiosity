@@ -428,3 +428,61 @@ func TestCrashRestartReplays(t *testing.T) {
 		t.Fatalf("replayed %q", tn.data(2))
 	}
 }
+
+// TestFigure8 replays Figure 8 of the Raft paper. A leader that counts
+// replicas of an entry from an earlier term and commits it can see that entry
+// overwritten by a later leader. The real rule (only commit entries from the
+// current term by counting) makes the same schedule harmless.
+func TestFigure8(t *testing.T) {
+	for _, buggy := range []bool{false, true} {
+		tn := newTestNet(t, 5, func(c *Config) {
+			c.Unsafe = Unsafe{SkipNoop: true, CommitPriorTerm: buggy}
+		})
+		elect := func(id NodeID) {
+			for tn.nodes[id].State() != Leader {
+				tn.campaign(id)
+			}
+		}
+		elect(1)
+		tn.propose(1, "x")
+		tn.tick(1) // index 1 is committed everywhere
+
+		// (a) S1 leads and gets entry 2 only as far as S2.
+		tn.isolate(1)
+		tn.cut[[2]NodeID{1, 2}], tn.cut[[2]NodeID{2, 1}] = false, false
+		tn.propose(1, "a")
+		tn.crash(1)
+		tn.heal()
+		// (b) S5 wins with votes from S3 and S4 and takes a different entry 2.
+		elect(5)
+		tn.isolate(5)
+		tn.propose(5, "b")
+		tn.crash(5)
+		tn.heal()
+		// (c) S1 comes back, wins a later term and spreads its old entry 2 to
+		// a majority, but none of its commit messages get out.
+		tn.start(1)
+		tn.drop = func(m Message) bool { return m.From == 1 && m.Type == MsgApp && m.Commit >= 2 }
+		elect(1)
+		tn.flush()
+		s1Commit := tn.nodes[1].Commit()
+		tn.drop = nil
+		tn.crash(1)
+		// (d) S5 restarts and wins: its last term beats the term of S1's entry.
+		tn.start(5)
+		elect(5)
+		tn.propose(5, "c")
+		tn.tick(2)
+
+		a1, a2 := tn.data(1), tn.data(2)
+		if buggy {
+			if s1Commit != 2 || a1 != "xa" || a2 != "xbc" {
+				t.Fatalf("bug should commit entry 2 on S1 and lose it: commit %d, S1 %q, S2 %q", s1Commit, a1, a2)
+			}
+		} else if s1Commit != 0 || a1 != "" || a2 != "xbc" {
+			// S1 restarted with commit 0 and, without an entry of its own
+			// term, may not commit anything, so entry 2 was never applied.
+			t.Fatalf("safe rule: commit %d, S1 %q, S2 %q", s1Commit, a1, a2)
+		}
+	}
+}

@@ -39,6 +39,10 @@ type Unsafe struct {
 	// CommitPriorTerm lets a leader commit an entry from an earlier term just
 	// because a majority stores it (the Figure 8 bug in the Raft paper).
 	CommitPriorTerm bool
+	// SkipNoop stops a new leader from appending a no-op entry in its own
+	// term. On its own that only delays commits; together with
+	// CommitPriorTerm it opens the window Figure 8 describes.
+	SkipNoop bool
 }
 
 // Config holds a node's identity and timing. Times are in ticks.
@@ -273,7 +277,9 @@ func (n *Node) becomeLeader() {
 	n.prs[n.id].Match = last
 	// A no-op in the new term lets the leader commit whatever earlier terms
 	// left behind, since it may only count replicas for its own term.
-	n.appendEntry(nil)
+	if !n.cfg.Unsafe.SkipNoop {
+		n.appendEntry(nil)
+	}
 	n.bcastAppend()
 }
 
