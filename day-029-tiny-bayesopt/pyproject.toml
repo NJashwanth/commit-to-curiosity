@@ -28,6 +28,7 @@ addopts = "-q"
 
 [tool.coverage.run]
 source = ["tbo"]
+omit = ["tbo/__main__.py"]
 
 [tool.coverage.report]
 show_missing = true
