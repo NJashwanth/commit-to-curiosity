@@ -157,17 +157,12 @@ def cmd_bench(args) -> int:
             row += f"{v:>8.2f}" + ("*" if v == best else " ")
         print(row)
     if "random" in methods:
-        print("\nevaluations random search needs to match the BO median (budget x10):")
+        print(f"\nrandom search with 10x the budget ({args.iters * 10} evaluations), median log10 regret:")
         for name in fns:
             fn = functions.get(name)
-            target = min(np.median(final[(name, m)][0]) for m in methods if m != "random")
-            need = []
-            for seed in range(args.seeds):
-                h = bo.random_search(fn, fn.bounds, args.iters * 10, seed=seed)
-                hit = np.nonzero(np.log10(np.maximum(h.best_so_far - fn.f_min, 1e-12)) <= target)[0]
-                need.append(hit[0] + 1 if hit.size else np.inf)
-            med = np.median(need)
-            print(f"  {name:<12} {'>' + str(args.iters * 10) if np.isinf(med) else int(med)}")
+            r = [np.log10(max(bo.random_search(fn, fn.bounds, args.iters * 10, seed=seed).y_best - fn.f_min, 1e-12))
+                 for seed in range(args.seeds)]
+            print(f"  {name:<12} {np.median(r):6.2f}")
     print(f"\ntotal {time.perf_counter() - t_all:.0f}s")
     if args.plot:
         from . import plots

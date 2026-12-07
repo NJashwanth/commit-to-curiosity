@@ -47,14 +47,14 @@ def test_bench(tmp_path, capsys):
     code, out = run(capsys, "--out", str(tmp_path), "bench", "--fns", "forrester,branin", "--acqs", "random,ei",
                     "--seeds", "2", "--iters", "8", "--plot")
     assert code == 0
-    assert "median log10" in out.out and "random search needs" in out.out
+    assert "median log10" in out.out and "10x the budget" in out.out
     assert (tmp_path / "bench.png").exists()
 
 
 def test_bench_many_panels_without_random(tmp_path, capsys):
     code, out = run(capsys, "--out", str(tmp_path), "bench", "--fns", "forrester,camel,branin,ackley2",
                     "--acqs", "lcb", "--seeds", "1", "--iters", "6", "--plot")
-    assert code == 0 and "random search needs" not in out.out
+    assert code == 0 and "10x the budget" not in out.out
 
 
 def test_animate(tmp_path, capsys):
