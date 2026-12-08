@@ -203,6 +203,15 @@ def cmd_bench(args) -> int:
     return 0
 
 
+def _save(img: Image.Image, path: str) -> None:
+    """Write a sheet as PNG, or as JPEG with this codec when the name ends in .jpg."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    if Path(path).suffix.lower() in (".jpg", ".jpeg"):
+        Path(path).write_bytes(encoder.encode(np.asarray(img.convert("RGB")), 90))
+    else:
+        img.save(path)
+
+
 def _label(img: Image.Image, text: str) -> Image.Image:
     out = Image.new("RGB", (img.width, img.height + 18), "white")
     out.paste(img.convert("RGB"), (0, 18))
@@ -236,8 +245,7 @@ def cmd_scans(args) -> int:
         sheet = Image.new("RGB", (cols * w, -(-len(frames) // cols) * h), "white")
         for i, fr in enumerate(frames):
             sheet.paste(fr, ((i % cols) * w, (i // cols) * h))
-        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        sheet.save(args.output)
+        _save(sheet, args.output)
         print(f"wrote {args.output}")
     return 0
 
@@ -256,8 +264,7 @@ def cmd_quality(args) -> int:
         sheet = Image.new("RGB", (sum(t.width for t in tiles), tiles[0].height), "white")
         for i, t in enumerate(tiles):
             sheet.paste(t, (i * t.width, 0))
-        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        sheet.save(args.output)
+        _save(sheet, args.output)
         print(f"wrote {args.output}")
     return 0
 

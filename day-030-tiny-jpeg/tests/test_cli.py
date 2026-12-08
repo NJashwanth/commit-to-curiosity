@@ -104,10 +104,10 @@ def test_bench_scans_quality(tmp_path, capsys):
     sheet = tmp_path / "scans.png"
     code, out = run(capsys, "scans", "--size", "40x32", "-o", str(sheet))
     assert code == 0 and "after scan 10" in out.out and sheet.exists()
-    q = tmp_path / "q.png"
+    q = tmp_path / "q.jpg"
     code, out = run(capsys, "quality", "--size", "64x64", "--crop", "0", "0", "16", "16", "--qualities", "10", "80",
                     "-o", str(q))
-    assert code == 0 and Image.open(q).size == (2 * 48, 48 + 18)
+    assert code == 0 and Image.open(q).size == (2 * 48, 48 + 18) and q.read_bytes()[:2] == b"\xff\xd8"
     code, out = run(capsys, "scans", "--size", "24x24", "--image", "checker")
     assert code == 0
 
