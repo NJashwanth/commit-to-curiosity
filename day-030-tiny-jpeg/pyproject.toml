@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiny-jpeg"
+version = "0.1.0"
+description = "A baseline and progressive JPEG encoder and decoder from scratch in NumPy, bit-exact with libjpeg-turbo"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Jashwanth Neela" }]
+dependencies = ["numpy>=1.26", "pillow>=10.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov>=5.0"]
+plot = ["matplotlib>=3.7"]
+
+[project.scripts]
+tjpeg = "tjpeg.cli:main"
+
+[tool.setuptools]
+packages = ["tjpeg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["tjpeg"]
+omit = ["tjpeg/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = ["pragma: no cover", "if __name__ == .__main__.:"]
