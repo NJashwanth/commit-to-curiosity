@@ -107,3 +107,11 @@ day-025-tiny-word2vec/plots/
 # --- day-027 tiny-raft: coverage profile and built binary ---
 day-027-tiny-raft/coverage.out
 day-027-tiny-raft/raftsim
+
+# --- day-031 tiny-wasm: built binaries, coverage data and fuzz cases ---
+day-031-tiny-wasm/twasm
+day-031-tiny-wasm/twasm-*
+day-031-tiny-wasm/fuzz-out/
+*.gcda
+*.gcno
+*.gcov
