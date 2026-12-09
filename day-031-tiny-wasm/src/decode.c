@@ -166,6 +166,8 @@ static bool decode_imports(Reader *r, Module *m) {
             f->imported = true;
             f->import_index = i;
             f->type = im->type;
+            f->nparams = m->types[im->type].nparams;
+            f->nresults = m->types[im->type].nresults;
             m->nfunc_imports++;
             break;
         }

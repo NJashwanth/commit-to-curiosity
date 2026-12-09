@@ -276,7 +276,7 @@ static bool validate_body(V *v) {
         case OP_END: {
             if (!check_end(v, top)) return false;
             if (top->op == OP_IF && !top->has_else) {
-                if (top->nparams != top->nresults || memcmp(top->params, top->results, top->nparams) != 0)
+                if (top->nparams != top->nresults || (top->nparams && memcmp(top->params, top->results, top->nparams) != 0))
                     return vfail(v, "type mismatch: if without else must leave its parameters unchanged");
                 v->code[top->if_pc].a = v->ncode;
             }
