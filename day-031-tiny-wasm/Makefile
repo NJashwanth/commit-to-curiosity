@@ -7,7 +7,7 @@ LIB_SRC  := $(filter-out src/main.c, $(wildcard src/*.c))
 HEADERS  := $(wildcard src/*.h)
 TEST_SRC := $(wildcard tests/*.c)
 
-.PHONY: all test coverage clean
+.PHONY: all test coverage clean examples fuzz bench
 
 all: twasm
 
@@ -27,3 +27,14 @@ coverage:
 
 clean:
 	rm -rf build twasm
+
+# Needs clang with the wasm32 target; the .wasm files are committed.
+examples:
+	./examples/build.sh
+
+# Needs Node 18 or newer.
+fuzz: twasm
+	node oracle/fuzz.mjs --modules 2000
+
+bench: twasm
+	python3 bench/bench.py
