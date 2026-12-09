@@ -1,0 +1,3 @@
+ascending: first 36, last 999960, sorted
+descending: first 999891, last 38, sorted
+by last digit: first 290, last 999429, sorted

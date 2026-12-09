@@ -1,0 +1,2 @@
+energy before (x1e-12): -169075163828
+energy after 20000 steps: -169089262755
