@@ -23,7 +23,9 @@ threaded loop reaches:
 | sha256 of 16 MB | 2670.2 M | 1.40 G/s |
 
 Liftoff is V8's single-pass baseline compiler, so it is the closest thing in
-Node to "no optimizer", and it is still 6x to 17x faster than interpreting.
+Node to "no optimizer", and it is still 5x to 17x faster on fib, n-body,
+SHA-256 and quicksort. The sieve and brainfuck runs are short enough that
+Node's startup narrows the gap.
 The threaded loop beats the switch by 1.6x to 1.9x on the same handlers.
 
 # Fuzzing
