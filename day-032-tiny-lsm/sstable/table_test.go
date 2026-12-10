@@ -185,6 +185,7 @@ func TestCorruptionIsDetected(t *testing.T) {
 			t.Fatalf("silent corruption: %d entries", n)
 		}
 	}
+	t.Logf("detected %d of 300", detected)
 	if detected < 250 {
 		t.Fatalf("only %d of 300 corruptions detected", detected)
 	}
