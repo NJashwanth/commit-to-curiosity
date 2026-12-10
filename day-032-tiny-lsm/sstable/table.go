@@ -268,6 +268,29 @@ func (r *Reader) readBlock(h handle) (block, error) {
 	return parseBlock(data)
 }
 
+// Info summarizes a table's layout.
+type Info struct {
+	Size        int64
+	Entries     uint64
+	DataBlocks  int
+	IndexBytes  int
+	FilterBytes int
+	FilterK     int
+}
+
+// Info walks the index to describe the table.
+func (r *Reader) Info() Info {
+	in := Info{Size: r.f.Size(), Entries: r.entries, IndexBytes: len(r.index.data) + len(r.index.restarts) + 4, FilterBytes: len(r.filter)}
+	if len(r.filter) > 0 {
+		in.FilterK = int(r.filter[len(r.filter)-1])
+	}
+	it := r.index.iter()
+	for it.First(); it.Valid(); it.Next() {
+		in.DataBlocks++
+	}
+	return in
+}
+
 // Entries is the number of entries in the table.
 func (r *Reader) Entries() uint64 { return r.entries }
 

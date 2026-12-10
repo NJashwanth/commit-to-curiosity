@@ -268,3 +268,13 @@ func TestBlockParseErrors(t *testing.T) {
 		t.Fatal("seek on bad block")
 	}
 }
+
+func TestInfo(t *testing.T) {
+	fs := vfs.NewMem()
+	entries := randomEntries(rand.New(rand.NewPCG(9, 9)), 400)
+	build(t, fs, "t", entries, Options{BlockSize: 512, BloomBitsPerKey: 10})
+	in := open(t, fs, "t", nil, nil).Info()
+	if in.Entries != 400 || in.DataBlocks < 10 || in.FilterK != 7 || in.FilterBytes == 0 || in.IndexBytes == 0 || in.Size == 0 {
+		t.Fatalf("%+v", in)
+	}
+}
