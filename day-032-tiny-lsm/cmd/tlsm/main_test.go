@@ -118,3 +118,13 @@ func TestToolCommands(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestTradeoffs(t *testing.T) {
+	out, code := tlsm(t, "", "tradeoffs", "-n", "20000")
+	if code != 0 || !strings.Contains(out, "no compaction") || !strings.Contains(out, "sequential keys") {
+		t.Fatal(out)
+	}
+	if _, code := tlsm(t, "", "tradeoffs", "-x"); code == 0 {
+		t.Fatal("bad flag")
+	}
+}

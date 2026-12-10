@@ -26,6 +26,7 @@ usage:
   tlsm sst     FILE [-n N]              (dump a table: blocks, entries, filter)
   tlsm crash   [-seeds N] [-writes N] [-nosync]
   tlsm bloom   [-keys N]                (false positive rate: measured vs theory)
+  tlsm tradeoffs [-n N]                (write, read and space amplification by setting)
   tlsm bench   [-n N] [-value B] [-workloads LIST] [-bloom BITS] [-mem] [-sync]
 `)
 }
@@ -45,7 +46,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cmds := map[string]func([]string, io.Reader, io.Writer) error{
 		"put": cmdPut, "get": cmdGet, "del": cmdDel, "scan": cmdScan, "load": cmdLoad,
 		"stats": cmdStats, "compact": cmdCompact, "sst": cmdSST,
-		"crash": cmdCrash, "bloom": cmdBloom, "bench": cmdBench,
+		"crash": cmdCrash, "bloom": cmdBloom, "bench": cmdBench, "tradeoffs": cmdTradeoffs,
 	}
 	f, ok := cmds[args[0]]
 	if !ok {
