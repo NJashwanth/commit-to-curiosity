@@ -2,6 +2,7 @@ package lsm
 
 import (
 	"bytes"
+	"sort"
 
 	"tinylsm/base"
 	"tinylsm/sstable"
@@ -145,9 +146,12 @@ func (db *DB) runCompaction(c *compaction) error {
 		e.pointers = append(e.pointers, levelKey{c.level, base.MakeKey(nil, hi, 0, base.KindDelete)})
 	}
 
-	// A table that overlaps nothing below can move down without a rewrite.
-	if !c.manual && len(c.inputs[0]) == 1 && len(c.inputs[1]) == 0 {
-		e.added = append(e.added, levelFile{out, c.inputs[0][0]})
+	// Tables that overlap nothing below, and not each other, can move
+	// down without a rewrite. Sequential inserts make this the common case.
+	if !c.manual && len(c.inputs[1]) == 0 && disjoint(c.inputs[0]) {
+		for _, f := range c.inputs[0] {
+			e.added = append(e.added, levelFile{out, f})
+		}
 		if err := db.logAndApply(e); err != nil {
 			return err
 		}
@@ -259,4 +263,16 @@ func (db *DB) runCompaction(c *compaction) error {
 	}
 	db.deleteObsolete()
 	return nil
+}
+
+// disjoint reports whether no two of the tables share a user key.
+func disjoint(files []*FileMeta) bool {
+	sorted := append([]*FileMeta(nil), files...)
+	sort.Slice(sorted, func(i, j int) bool { return base.Compare(sorted[i].Smallest, sorted[j].Smallest) < 0 })
+	for i := 1; i < len(sorted); i++ {
+		if bytes.Compare(sorted[i-1].largestUK(), sorted[i].smallestUK()) >= 0 {
+			return false
+		}
+	}
+	return true
 }

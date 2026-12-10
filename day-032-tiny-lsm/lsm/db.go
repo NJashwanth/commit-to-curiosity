@@ -582,8 +582,9 @@ func (db *DB) flushLocked() error {
 	if db.mem.Len() == 0 {
 		return nil
 	}
-	// Sync the old log first. Without this, a crash could keep writes
-	// from the new log while losing earlier ones from the old log's tail.
+	// Sync the old log first. With flushes done inline, nothing reaches
+	// the new log before the flush is recorded, so this is belt and
+	// braces; with a background flush it is what keeps recovery a prefix.
 	if err := db.walW.Sync(); err != nil {
 		return err
 	}
