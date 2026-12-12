@@ -45,6 +45,7 @@ class Checkpoint:
     exploitability: float
     seconds: float
     value: float
+    visits: int = 0
 
 
 @dataclass
@@ -75,6 +76,11 @@ class CFRSolver:
         self.current = tree.uniform()
         self.iteration = 0
         self._player_sa = [(tree.iset_player == p)[tree.sa_iset] for p in (0, 1)]
+
+    @property
+    def visits(self) -> int:
+        """Node visits so far: each traversal touches every node once."""
+        return self.iteration * self.tree.n_nodes * (2 if self.alternating else 1)
 
     @property
     def name(self) -> str:
@@ -127,20 +133,22 @@ class CFRSolver:
     def average(self) -> np.ndarray:
         return normalize(self.tree, self.totals)
 
-    def run(self, iterations: int, every: int = 0, callback=None) -> History:
+    def run(self, iterations: int, every: int = 0, callback=None, at=None) -> History:
         """Iterate, recording the average strategy's exploitability at
-        checkpoints (every ``every`` iterations and at the end)."""
+        checkpoints: every ``every`` iterations, at each iteration in ``at``,
+        and at the end."""
         hist = History(self.name)
         elapsed = 0.0
         start = self.iteration
+        marks = set(at or ())
         for k in range(1, iterations + 1):
             t0 = time.perf_counter()
             self.iterate()
             elapsed += time.perf_counter() - t0
-            if (every and k % every == 0) or k == iterations:
+            if (every and k % every == 0) or k in marks or k == iterations:
                 avg = self.average()
                 cp = Checkpoint(start + k, exploitability(self.tree, avg, self.plan), elapsed,
-                                float(self.plan.values(avg)[0]))
+                                float(self.plan.values(avg)[0]), self.visits)
                 hist.points.append(cp)
                 if callback:
                     callback(cp)

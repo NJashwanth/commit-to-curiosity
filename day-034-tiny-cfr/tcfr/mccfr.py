@@ -161,18 +161,19 @@ class MCCFR:
             out[self.tree.sa_slice(i)] = self._policy(i)
         return out
 
-    def run(self, iterations: int, every: int = 0, callback=None) -> History:
+    def run(self, iterations: int, every: int = 0, callback=None, at=None) -> History:
         hist = History(self.name)
         elapsed = 0.0
         start = self.iteration
+        marks = set(at or ())
         for k in range(1, iterations + 1):
             t0 = time.perf_counter()
             self.iterate()
             elapsed += time.perf_counter() - t0
-            if (every and k % every == 0) or k == iterations:
+            if (every and k % every == 0) or k in marks or k == iterations:
                 avg = self.average()
                 cp = Checkpoint(start + k, exploitability(self.tree, avg, self.plan), elapsed,
-                                float(self.plan.values(avg)[0]))
+                                float(self.plan.values(avg)[0]), self.visits)
                 hist.points.append(cp)
                 if callback:
                     callback(cp)
