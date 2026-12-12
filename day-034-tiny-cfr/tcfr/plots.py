@@ -45,18 +45,16 @@ def convergence(histories: list[History], title: str, path: str | Path) -> Path:
 
 def strategy_table(tree: Tree, strategy: np.ndarray, keys: list[str], title: str, path: str | Path) -> Path:
     """A heatmap: one row per infoset, one column per action name."""
-    names: list[str] = []
-    for k in keys:
-        for n in tree.action_names(tree.key_index[k]):
-            if n not in names:
-                names.append(n)
+    ids = sorted({a for k in keys for a in tree.iset_actions[tree.key_index[k]]})
+    names = [tree.game.action_name(a) for a in ids]
     grid = np.full((len(keys), len(names)), np.nan)
     for r, k in enumerate(keys):
         i = tree.key_index[k]
-        for n, p in zip(tree.action_names(i), strategy[tree.sa_slice(i)]):
-            grid[r, names.index(n)] = p
+        for a, p in zip(tree.iset_actions[i], strategy[tree.sa_slice(i)]):
+            grid[r, ids.index(a)] = p
     fig, ax = plt.subplots(figsize=(1.2 * len(names) + 2.2, 0.32 * len(keys) + 1.2))
-    ax.imshow(np.nan_to_num(grid, nan=0.0), cmap="Blues", vmin=0, vmax=1, aspect="auto")
+    cmap = matplotlib.colormaps["Blues"].with_extremes(bad="#e6e6e6")
+    ax.imshow(np.ma.masked_invalid(grid), cmap=cmap, vmin=0, vmax=1, aspect="auto")
     for r in range(len(keys)):
         for c in range(len(names)):
             if not np.isnan(grid[r, c]):

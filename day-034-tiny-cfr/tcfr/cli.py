@@ -101,8 +101,12 @@ def cmd_explain(args) -> int:
         keys = [r[0] for r in chk["rows"]]
     else:
         flt = args.filter
-        keys = [k for k in tree.keys if k.startswith(flt)] if flt else \
-            [k for k in tree.keys if ":-:" in k and len(k.split(":")[2]) <= 1]
+        if flt:
+            keys = [k for k in tree.keys if k.startswith(flt)]
+        else:  # the first decision of each player, one suit (the others play the same)
+            order = B._rank_order(tree)
+            keys = [k for k in tree.keys if ":-:" in k and len(k.split(":")[2]) <= 1 and k[1] == "s"]
+            keys.sort(key=lambda k: (tree.iset_player[tree.key_index[k]], k.split(":")[2], order.index(k[0])))
         if not keys:
             print(f"no infosets start with {flt!r}")
             return 1
@@ -115,7 +119,7 @@ def cmd_explain(args) -> int:
             print(f"... {len(keys) - args.limit} more (use --limit)")
         keys = keys[: args.limit]
     if args.plot:
-        p = plots.strategy_table(tree, strat, keys, f"{tree.game.name}: CFR+ average strategy", args.plot)
+        p = plots.strategy_table(tree, strat, keys, f"{tree.game.name}: average strategy (p0 first, then p1)", args.plot)
         print(f"wrote {p}")
     return 0
 
