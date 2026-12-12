@@ -42,12 +42,13 @@ export class YjsText implements TextCRDT<Uint8Array> {
   }
 
   apply(op: Uint8Array): boolean {
-    const before = Y.encodeStateVector(this.doc);
-    const delsBefore = Y.encodeStateAsUpdate(this.doc).length;
+    let changed = false;
+    const seen = (tr: Y.Transaction) => {
+      changed = tr.changed.size > 0 || tr.afterState.size !== tr.beforeState.size || [...tr.afterState].some(([c, n]) => tr.beforeState.get(c) !== n);
+    };
+    this.doc.once("afterTransaction", seen);
     Y.applyUpdate(this.doc, op, "remote");
-    const after = Y.encodeStateVector(this.doc);
-    if (before.length !== after.length || before.some((b, i) => b !== after[i])) return true;
-    return Y.encodeStateAsUpdate(this.doc).length !== delsBefore;
+    return changed;
   }
 
   text(): string {
