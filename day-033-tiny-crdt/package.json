@@ -1,0 +1,29 @@
+{
+  "name": "tiny-crdt",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CRDTs from scratch in TypeScript: counters, registers, sets and maps, plus RGA, Logoot and Fugue text sequences, causal broadcast and a seeded network simulator that checks convergence.",
+  "author": "Jashwanth Neela",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "tcrdt": "src/cli.ts"
+  },
+  "scripts": {
+    "tcrdt": "node src/cli.ts",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@vitest/coverage-v8": "^4.1.12",
+    "fast-check": "^4.11.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.12",
+    "yjs": "^13.6.33"
+  }
+}
