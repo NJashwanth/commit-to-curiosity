@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiny-cfr"
+version = "0.1.0"
+description = "Counterfactual regret minimization poker solvers from scratch in NumPy"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Jashwanth Neela" }]
+dependencies = ["numpy>=1.26", "matplotlib>=3.7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov>=5.0"]
+oracle = ["open_spiel>=1.5"]
+
+[project.scripts]
+tcfr = "tcfr.cli:main"
+
+[tool.setuptools]
+packages = ["tcfr", "tcfr.games"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["tcfr"]
+omit = ["tcfr/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = ["pragma: no cover", "if __name__ == .__main__.:", "\\.\\.\\."]
