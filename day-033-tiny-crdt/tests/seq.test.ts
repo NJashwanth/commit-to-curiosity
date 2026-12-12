@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import { Rng } from "../src/prng.ts";
 import { Rga } from "../src/seq/rga.ts";
+import { Fugue } from "../src/seq/fugue.ts";
+import { YjsText } from "../src/seq/yjs-doc.ts";
 import { BASE, Logoot, allocate, comparePositions, type Position } from "../src/seq/logoot.ts";
 import { type TextCRDT, deleteText, insertText } from "../src/seq/types.ts";
 import { roundsConverge } from "./helpers.ts";
@@ -10,6 +12,8 @@ type Maker = (id: string) => TextCRDT<unknown> & { check(): void };
 export const MAKERS: Record<string, Maker> = {
   RGA: (id) => new Rga(id),
   Logoot: (id) => new Logoot(id, new Rng(id.charCodeAt(0) * 7919)),
+  Fugue: (id) => new Fugue(id),
+  Yjs: (id) => new YjsText(id, id.charCodeAt(0)),
 };
 
 for (const [name, make] of Object.entries(MAKERS)) {
@@ -144,5 +148,56 @@ describe("Logoot allocation", () => {
     insertText(a, 0, "abc");
     deleteText(a, 0, 3);
     expect(a.storedItems()).toBe(0);
+  });
+});
+
+describe("Fugue specifics", () => {
+  it("throws on ops that arrive before their causes", () => {
+    const a = new Fugue("a");
+    const [, y] = insertText(a, 0, "xy");
+    const b = new Fugue("b");
+    expect(() => b.apply(y!)).toThrow(/causal/);
+    expect(() => b.apply({ type: "del", id: { replica: "a", counter: 1 } })).toThrow(/causal/);
+  });
+
+  it("builds a right chain for forward typing and left children for backward typing", () => {
+    const f = new Fugue("a");
+    insertText(f, 0, "abcd");
+    expect(f.maxDepth()).toBe(4);
+    const g = new Fugue("a");
+    for (const ch of "dcba") g.insertChar(0, ch);
+    expect(g.text()).toBe("abcd");
+    g.check();
+    // Typing in the middle of a word after the cursor moved there.
+    const h = new Fugue("a");
+    insertText(h, 0, "ac");
+    h.insertChar(1, "b");
+    expect(h.text()).toBe("abc");
+    h.check();
+  });
+
+  it("keeps concurrent forward runs apart", () => {
+    const a = new Fugue("a");
+    const b = new Fugue("b");
+    b.apply(a.insertChar(0, "_"));
+    const oa = insertText(a, 1, "abc");
+    const ob = insertText(b, 1, "XYZ");
+    for (const o of ob) a.apply(o);
+    for (const o of oa) b.apply(o);
+    expect(a.text()).toBe("_abcXYZ");
+    expect(b.text()).toBe(a.text());
+    a.check();
+    b.check();
+  });
+
+  it("check() notices a list that disagrees with the tree", () => {
+    const f = new Fugue("a");
+    insertText(f, 0, "ab");
+    const list = (f as unknown as { list: { remove(n: unknown): void; insertAfter(r: unknown, n: unknown): void; first(): unknown } }).list;
+    const first = list.first();
+    list.remove(first);
+    expect(() => f.check()).toThrow(/tree walk/);
+    list.insertAfter(null, first);
+    f.check();
   });
 });
