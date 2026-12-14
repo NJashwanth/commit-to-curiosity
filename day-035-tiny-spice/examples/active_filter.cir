@@ -1,0 +1,13 @@
+Sallen-Key low-pass filter with an ideal op-amp subcircuit (fc = 1 kHz, Q = 0.707)
+.subckt opamp inp inn out
+E1 out 0 inp inn 1e5
+.ends
+V1 in 0 dc 0 ac 1
+R1 in a 11.25k
+R2 a b 11.25k
+C1 a out 20n
+C2 b 0 10n
+X1 b out out opamp
+.ac dec 20 10 100k
+.print ac vdb(out) vp(out)
+.end

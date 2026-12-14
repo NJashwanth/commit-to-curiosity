@@ -49,6 +49,7 @@ TEST(units_eng_format) {
     CHECK_EQ(engFormat(1.592e-5), std::string("15.92u"));
     CHECK_EQ(engFormat(-2e-9), std::string("-2n"));
     CHECK_EQ(engFormat(0), std::string("0"));
+    CHECK_EQ(engFormat(-0.0), std::string("0"));
     CHECK_EQ(engFormat(2.5e6), std::string("2.5meg"));
     CHECK_EQ(engFormat(1e-18), std::string("1e-18"));
     CHECK_EQ(engFormat(3), std::string("3"));

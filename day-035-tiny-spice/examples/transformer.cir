@@ -1,0 +1,10 @@
+Coupled inductors: 2:1 step-down transformer with a load
+V1 in 0 SIN(0 10 1k)
+Rs in p 1
+L1 p 0 10m
+L2 s 0 2.5m
+K1 L1 L2 0.99
+Rl s 0 100
+.tran 10u 5m uic
+.plot tran v(p) v(s)
+.end

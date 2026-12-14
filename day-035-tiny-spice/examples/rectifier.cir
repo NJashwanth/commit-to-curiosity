@@ -1,0 +1,9 @@
+Half-wave rectifier with a smoothing capacitor
+V1 in 0 SIN(0 10 60)
+D1 in out d1n4148
+C1 out 0 100u
+R1 out 0 1k
+.model d1n4148 d is=2.52n rs=0.568 n=1.752 cjo=4p m=0.4 tt=20n bv=100 ibv=100u
+.tran 0.1m 50m
+.plot tran v(in) v(out)
+.end

@@ -43,6 +43,13 @@ public:
     // Frequencies of an .ac sweep (dec, oct or lin).
     static std::vector<double> acFrequencies(const AnalysisCard& a);
     Result run(const AnalysisCard& a);
+    // The linearized MNA system at x: G x = rhs, and C (dq/dv of every charge).
+    struct Linearization {
+        Assembler<double> G, C;
+        std::vector<double> rhs;
+    };
+    Linearization linearize(const std::vector<double>& x);
+    const SparseLU<double>& sparseLU() const { return solver_.sparse(); }
 
     Stats stats;
     Circuit& circuit() { return ckt_; }

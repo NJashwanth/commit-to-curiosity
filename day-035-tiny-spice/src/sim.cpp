@@ -351,18 +351,23 @@ std::vector<double> Simulator::acFrequencies(const AnalysisCard& a) {
 // the imaginary part is omega times C, the Jacobian of every stored charge and
 // flux. So each device's transient charge model is its AC model too: no
 // separate small-signal code to keep in step with the large-signal one.
-Result Simulator::ac(const AnalysisCard& a) {
-    std::vector<double> x = op();
+Simulator::Linearization Simulator::linearize(const std::vector<double>& x) {
     int n = ckt_.size();
-    Assembler<double> G(n), C(n);
-    std::vector<double> rhs(n, 0.0);
+    Linearization lin{Assembler<double>(n), Assembler<double>(n), std::vector<double>(n, 0.0)};
     StateStore st(ckt_.numStates());
-    LoadCtx ctx{G, rhs, x, ckt_.opt};
+    LoadCtx ctx{lin.G, lin.rhs, x, ckt_.opt};
     ctx.st = &st;
-    ctx.C = &C;
+    ctx.C = &lin.C;
     for (auto& d : ckt_.devices) d->load(ctx);
     for (int u = 0; u < n; u++)
-        if (ckt_.isVoltage(u)) G.add(u, u, 0.0);  // same pattern as the DC matrix
+        if (ckt_.isVoltage(u)) lin.G.add(u, u, 0.0);  // same pattern as the DC matrix
+    return lin;
+}
+
+Result Simulator::ac(const AnalysisCard& a) {
+    int n = ckt_.size();
+    Linearization lin = linearize(op());
+    const Assembler<double>&G = lin.G, &C = lin.C;
     std::vector<cplx> b(n, cplx(0));
     for (auto& d : ckt_.devices) d->acExcite(b);
 

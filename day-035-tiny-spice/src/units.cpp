@@ -49,6 +49,7 @@ std::optional<double> parseNumber(const std::string& text) {
 
 std::string engFormat(double v, int digits) {
     if (v == 0 || !std::isfinite(v)) {
+        if (v == 0) v = 0.0;  // no "-0"
         char buf[32];
         std::snprintf(buf, sizeof buf, "%g", v);
         return buf;

@@ -1,0 +1,13 @@
+CMOS inverter: transfer curve and a switching edge
+Vdd vdd 0 3.3
+Vin in 0 PULSE(0 3.3 1n 0.2n 0.2n 4n 10n)
+Mp out in vdd vdd pch w=20u l=1u
+Mn out in 0 0 nch w=10u l=1u
+Cl out 0 50f
+.model nch nmos vto=0.7 kp=110u lambda=0.04 gamma=0.4 phi=0.7 cbd=20f cbs=20f cgso=0.3n cgdo=0.3n
+.model pch pmos vto=-0.7 kp=50u lambda=0.05 gamma=0.4 phi=0.7 cbd=20f cbs=20f cgso=0.3n cgdo=0.3n
+.dc Vin 0 3.3 0.05
+.tran 0.02n 12n
+.print dc v(out)
+.plot tran v(in) v(out)
+.end

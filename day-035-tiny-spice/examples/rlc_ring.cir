@@ -1,0 +1,8 @@
+Series RLC ringing after a step (f0 = 5.03 kHz, Q = 5)
+V1 in 0 PULSE(0 1 0.1m 1u)
+R1 in a 63.2
+L1 a b 10m
+C1 b 0 100n
+.tran 4u 2m
+.plot tran v(b)
+.end

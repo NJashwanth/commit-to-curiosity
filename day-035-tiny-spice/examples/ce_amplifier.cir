@@ -1,0 +1,15 @@
+Common-emitter amplifier: bias point and Bode plot
+Vcc vcc 0 12
+Vin in 0 dc 0 ac 1
+C1 in b 10u
+R1 vcc b 100k
+R2 b 0 22k
+Rc vcc c 4.7k
+Re e 0 1k
+Ce e 0 100u
+Q1 c b e qn
+.model qn npn is=1e-14 bf=150 vaf=80 rb=50 cje=10p cjc=4p tf=0.4n
+.op
+.ac dec 10 10 1g
+.print ac vdb(c) vp(c)
+.end

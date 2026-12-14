@@ -1,0 +1,9 @@
+Zener shunt regulator: output against input voltage
+Vin in 0 12
+Rs in out 220
+Dz 0 out dz
+Rl out 0 1k
+.model dz d is=1e-14 bv=5.1 ibv=5m rs=2
+.dc Vin 0 15 0.1
+.plot dc v(out)
+.end
