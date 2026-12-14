@@ -205,7 +205,6 @@ public:
     double g;
     char type() const override { return 'r'; }
     void load(LoadCtx& c) override { c.addG(a, b, g); }
-    void loadAC(ACCtx& c) const override { c.addY(a, b, g); }
     std::string opInfo(const std::vector<double>& x) const override {
         double v = (a < 0 ? 0 : x[a]) - (b < 0 ? 0 : x[b]);
         return fmtOp({{"i", v * g}, {"p", v * v * g}});
@@ -250,6 +249,7 @@ public:
     }
     // Adds -d(flux)/dt to branch row `row` for flux = m * (current of `col`).
     static void fluxTerm(LoadCtx& c, int row, int col, int s, double m, double i) {
+        if (c.C) c.C->add(row, col, -m);
         if (!c.st) return;
         c.st->q[0][s] = m * i;
         if (c.mode != Mode::TRAN) return;
@@ -307,6 +307,9 @@ public:
         c.A.add(k, b, -1);
         c.rhs[k] += value(c);
     }
+    void acExcite(std::vector<cplx>& rhs) const override {
+        if (k >= 0) rhs[k] += std::polar(src.acMag, src.acPhase * M_PI / 180);
+    }
     std::string opInfo(const std::vector<double>& x) const override {
         return fmtOp({{"i", x[k]}, {"p", -x[k] * ((a < 0 ? 0 : x[a]) - (b < 0 ? 0 : x[b]))}});
     }
@@ -326,6 +329,11 @@ public:
     void load(LoadCtx& c) override {
         double v = overridden ? overrideValue : c.useWave && !src.fn.empty() ? waveform(src, c.time, tstep, tstop) : src.dc;
         c.addI(a, b, v * c.srcFactor);
+    }
+    void acExcite(std::vector<cplx>& rhs) const override {
+        cplx i = std::polar(src.acMag, src.acPhase * M_PI / 180);
+        if (a >= 0) rhs[a] -= i;
+        if (b >= 0) rhs[b] += i;
     }
 };
 

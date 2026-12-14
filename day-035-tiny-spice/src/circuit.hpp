@@ -94,6 +94,8 @@ struct LoadCtx {
     bool uic = false;      // initial state from IC= values, not a solved point
     int noncon = 0;        // devices bump this when they limit a voltage
     StateStore* st = nullptr;
+    // For AC: collects dq/dv of every charge and flux, the C in G + jwC.
+    Assembler<double>* C = nullptr;
 
     double v(int u) const { return u < 0 ? 0.0 : x[u]; }
 
@@ -130,6 +132,13 @@ struct LoadCtx {
     // DC it only records q (the element is open); in a transient it becomes
     // the current dq/dt from the integration formula, linearized the same way.
     void addCharge(int s, int a, int b, double q, std::initializer_list<Ctrl> dq) {
+        if (C)
+            for (const auto& c : dq) {
+                C->add(a, c.p, c.g);
+                C->add(a, c.n, -c.g);
+                C->add(b, c.p, -c.g);
+                C->add(b, c.n, c.g);
+            }
         if (!st) return;
         st->q[0][s] = q;
         if (mode != Mode::TRAN) return;
@@ -147,26 +156,6 @@ struct LoadCtx {
     }
 };
 
-// Small-signal context: complex stamps at angular frequency omega.
-struct ACCtx {
-    Assembler<cplx>& A;
-    std::vector<cplx>& rhs;
-    double omega;
-    void addY(int a, int b, cplx y) {
-        A.add(a, a, y);
-        A.add(b, b, y);
-        A.add(a, b, -y);
-        A.add(b, a, -y);
-    }
-    // Transconductance: current gm * (v(p) - v(n)) flowing from a to b.
-    void addGm(int a, int b, int p, int n, cplx gm) {
-        A.add(a, p, gm);
-        A.add(a, n, -gm);
-        A.add(b, p, -gm);
-        A.add(b, n, gm);
-    }
-};
-
 class Circuit;
 
 class Device {
@@ -178,7 +167,8 @@ public:
     // Allocates branch unknowns, internal nodes and states; resolves names.
     virtual void setup(Circuit&) {}
     virtual void load(LoadCtx&) = 0;
-    virtual void loadAC(ACCtx&) const {}
+    // Small-signal excitation: AC magnitude and phase of independent sources.
+    virtual void acExcite(std::vector<cplx>& /*rhs*/) const {}
     // Transient settings that source defaults depend on.
     virtual void prepareTran(double /*tstep*/, double /*tstop*/) {}
     // Times where a source has a corner the timestep must land on.

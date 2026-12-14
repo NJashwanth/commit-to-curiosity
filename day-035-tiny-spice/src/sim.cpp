@@ -328,8 +328,70 @@ Result Simulator::dc(const AnalysisCard& a) {
     return r;
 }
 
+std::vector<double> Simulator::acFrequencies(const AnalysisCard& a) {
+    std::vector<double> f;
+    if (a.scale == "lin") {
+        if (a.points == 1) return {a.fstart};
+        for (int k = 0; k < a.points; k++)
+            f.push_back(a.fstart + (a.fstop - a.fstart) * k / (a.points - 1));
+        return f;
+    }
+    // dec and oct: `points` per decade or octave, from fstart up to fstop.
+    double ratio = std::pow(a.scale == "oct" ? 2.0 : 10.0, 1.0 / a.points);
+    for (int k = 0;; k++) {
+        double fk = a.fstart * std::pow(ratio, k);
+        if (fk > a.fstop * (1 + 1e-9)) break;
+        f.push_back(fk);
+    }
+    return f;
+}
+
+// Small-signal analysis around the operating point. The real part is the
+// Newton Jacobian G at the converged point (every device's linearization) and
+// the imaginary part is omega times C, the Jacobian of every stored charge and
+// flux. So each device's transient charge model is its AC model too: no
+// separate small-signal code to keep in step with the large-signal one.
+Result Simulator::ac(const AnalysisCard& a) {
+    std::vector<double> x = op();
+    int n = ckt_.size();
+    Assembler<double> G(n), C(n);
+    std::vector<double> rhs(n, 0.0);
+    StateStore st(ckt_.numStates());
+    LoadCtx ctx{G, rhs, x, ckt_.opt};
+    ctx.st = &st;
+    ctx.C = &C;
+    for (auto& d : ckt_.devices) d->load(ctx);
+    for (int u = 0; u < n; u++)
+        if (ckt_.isVoltage(u)) G.add(u, u, 0.0);  // same pattern as the DC matrix
+    std::vector<cplx> b(n, cplx(0));
+    for (auto& d : ckt_.devices) d->acExcite(b);
+
+    Result r;
+    r.kind = Result::AC;
+    r.xname = "frequency";
+    Assembler<cplx> Y(n);
+    LinearSolver<cplx> solver;
+    solver.dense = ckt_.opt.dense;
+    for (double f : acFrequencies(a)) {
+        double w = 2 * M_PI * f;
+        Y.clear();
+        for (size_t k = 0; k < G.nnz(); k++) Y.add(G.rows()[k], G.cols()[k], G.values()[k]);
+        for (size_t k = 0; k < C.nnz(); k++) Y.add(C.rows()[k], C.cols()[k], cplx(0, w * C.values()[k]));
+        try {
+            r.csol.push_back(solver.solve(Y, b));
+        } catch (const SingularMatrix& e) {
+            throw ConvergenceError(singularMessage(e.column));
+        }
+        stats.factorizations++;
+        r.x.push_back(f);
+    }
+    return r;
+}
+
 Result Simulator::run(const AnalysisCard& a) {
     switch (a.kind) {
+        case AnalysisCard::AC:
+            return ac(a);
         case AnalysisCard::DC:
             return dc(a);
         case AnalysisCard::TRAN:

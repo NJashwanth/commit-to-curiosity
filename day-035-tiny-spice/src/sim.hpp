@@ -39,6 +39,9 @@ public:
     std::vector<double> op();
     Result dc(const AnalysisCard& a);
     Result tran(const AnalysisCard& a);
+    Result ac(const AnalysisCard& a);
+    // Frequencies of an .ac sweep (dec, oct or lin).
+    static std::vector<double> acFrequencies(const AnalysisCard& a);
     Result run(const AnalysisCard& a);
 
     Stats stats;
