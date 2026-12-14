@@ -1,0 +1,8 @@
+-r requirements.txt
+pytest>=8.0
+pytest-cov>=5.0
+# oracles (optional: tests that need them are skipped when missing)
+segno>=1.6
+zxing-cpp>=2.2
+opencv-python-headless>=4.8
+reedsolo>=1.7
