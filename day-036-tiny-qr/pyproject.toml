@@ -14,7 +14,7 @@ dependencies = ["numpy>=1.26", "pillow>=10.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-cov>=5.0"]
-oracles = ["segno>=1.6", "zxing-cpp>=2.2", "opencv-python-headless>=4.8", "reedsolo>=1.7"]
+oracles = ["qrcodegen>=1.8", "segno>=1.6", "zxing-cpp>=2.2", "opencv-python-headless>=4.8", "reedsolo>=1.7"]
 
 [project.scripts]
 tqr = "tqr.cli:main"
