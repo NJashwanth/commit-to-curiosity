@@ -1,0 +1,761 @@
+// Device models and the netlist-to-circuit builder. Equations follow SPICE3 /
+// ngspice (Shockley diode with SPICE's reverse and breakdown forms, Gummel-Poon
+// BJT, Shichman-Hodges level 1 MOSFET) so results can be compared to ngspice.
+#include <cmath>
+#include <set>
+#include <sstream>
+
+#include "circuit.hpp"
+#include "devices.hpp"
+#include "units.hpp"
+
+namespace ts {
+
+// ---------------------------------------------------------------- limiting
+
+double pnjlim(double vnew, double vold, double vt, double vcrit, bool& limited) {
+    limited = false;
+    if (vnew > vcrit && std::fabs(vnew - vold) > vt + vt) {
+        if (vold > 0) {
+            double arg = 1 + (vnew - vold) / vt;
+            vnew = arg > 0 ? vold + vt * std::log(arg) : vcrit;
+        } else {
+            vnew = vt * std::log(vnew / vt);
+        }
+        limited = true;
+    } else if (vnew < 0) {
+        double arg = vold > 0 ? -vold - 1 : 2 * vold - 1;
+        if (vnew < arg) vnew = arg, limited = true;
+    }
+    return vnew;
+}
+
+double fetlim(double vnew, double vold, double vto) {
+    double vtsthi = std::fabs(2 * (vold - vto)) + 2;
+    double vtstlo = vtsthi / 2 + 2;
+    double vtox = vto + 3.5;
+    double delv = vnew - vold;
+    if (vold >= vto) {
+        if (vold >= vtox) {
+            if (delv <= 0) {
+                if (vnew >= vtox) {
+                    if (-delv > vtstlo) vnew = vold - vtstlo;
+                } else {
+                    vnew = std::max(vnew, vto + 2);
+                }
+            } else if (delv >= vtsthi) {
+                vnew = vold + vtsthi;
+            }
+        } else {
+            vnew = delv <= 0 ? std::max(vnew, vto - 0.5) : std::min(vnew, vto + 4);
+        }
+    } else {
+        if (delv <= 0) {
+            if (-delv > vtsthi) vnew = vold - vtsthi;
+        } else {
+            double vtemp = vto + 0.5;
+            if (vnew <= vtemp) {
+                if (delv > vtstlo) vnew = vold + vtstlo;
+            } else {
+                vnew = vtemp;
+            }
+        }
+    }
+    return vnew;
+}
+
+double limvds(double vnew, double vold) {
+    if (vold >= 3.5) {
+        if (vnew > vold) vnew = std::min(vnew, 3 * vold + 2);
+        else if (vnew < 3.5) vnew = std::max(vnew, 2.0);
+    } else {
+        vnew = vnew > vold ? std::min(vnew, 4.0) : std::max(vnew, -0.5);
+    }
+    return vnew;
+}
+
+// ------------------------------------------------------------ junction math
+
+// SPICE's junction current: exponential forward, a smooth cubic tail in
+// reverse bias, and an optional exponential breakdown below -bv.
+JunctionIV junctionIV(double vd, double is, double vte, double bv, double gmin) {
+    JunctionIV r;
+    if (vd >= -3 * vte) {
+        double e = std::exp(vd / vte);
+        r.i = is * (e - 1) + gmin * vd;
+        r.g = is * e / vte + gmin;
+    } else if (bv <= 0 || vd >= -bv) {
+        double a = 3 * vte / (vd * M_E);
+        a = a * a * a;
+        r.i = -is * (1 + a) + gmin * vd;
+        r.g = is * 3 * a / vd + gmin;
+    } else {
+        double e = std::exp(-(bv + vd) / vte);
+        r.i = -is * e + gmin * vd;
+        r.g = is * e / vte + gmin;
+    }
+    return r;
+}
+
+// -------------------------------------------------------------- devices
+
+namespace {
+
+std::string fmtOp(std::initializer_list<std::pair<const char*, double>> kv) {
+    std::ostringstream os;
+    bool first = true;
+    for (const auto& [k, v] : kv) {
+        if (!first) os << "  ";
+        os << k << "=" << engFormat(v);
+        first = false;
+    }
+    return os.str();
+}
+
+class Resistor : public Device {
+public:
+    int a, b;
+    double g;
+    char type() const override { return 'r'; }
+    void load(LoadCtx& c) override { c.addG(a, b, g); }
+    void loadAC(ACCtx& c) const override { c.addY(a, b, g); }
+    std::string opInfo(const std::vector<double>& x) const override {
+        double v = (a < 0 ? 0 : x[a]) - (b < 0 ? 0 : x[b]);
+        return fmtOp({{"i", v * g}, {"p", v * v * g}});
+    }
+};
+
+class Capacitor : public Device {
+public:
+    int a, b;
+    double c;
+    char type() const override { return 'c'; }
+    void load(LoadCtx&) override {}  // open at DC
+};
+
+class Inductor : public Device {
+public:
+    int a, b, k = -1;
+    double l;
+    char type() const override { return 'l'; }
+    int branch() const override { return k; }
+    void setup(Circuit& ckt) override { k = ckt.addBranch("i(" + name + ")"); }
+    void load(LoadCtx& c) override {
+        // A short at DC: v(a) - v(b) = 0, branch current k flows a -> b.
+        c.A.add(a, k, 1);
+        c.A.add(b, k, -1);
+        c.A.add(k, a, 1);
+        c.A.add(k, b, -1);
+    }
+};
+
+class VSource : public Device {
+public:
+    int a, b, k = -1;
+    SourceSpec src;
+    bool overridden = false;
+    double overrideValue = 0;
+    char type() const override { return 'v'; }
+    int branch() const override { return k; }
+    void setup(Circuit& ckt) override { k = ckt.addBranch("i(" + name + ")"); }
+    double value(const LoadCtx& c) const { return (overridden ? overrideValue : src.dc) * c.srcFactor; }
+    void load(LoadCtx& c) override {
+        c.A.add(a, k, 1);
+        c.A.add(b, k, -1);
+        c.A.add(k, a, 1);
+        c.A.add(k, b, -1);
+        c.rhs[k] += value(c);
+    }
+    std::string opInfo(const std::vector<double>& x) const override {
+        return fmtOp({{"i", x[k]}, {"p", -x[k] * ((a < 0 ? 0 : x[a]) - (b < 0 ? 0 : x[b]))}});
+    }
+};
+
+class ISource : public Device {
+public:
+    int a, b;
+    SourceSpec src;
+    bool overridden = false;
+    double overrideValue = 0;
+    char type() const override { return 'i'; }
+    void load(LoadCtx& c) override { c.addI(a, b, (overridden ? overrideValue : src.dc) * c.srcFactor); }
+};
+
+class VCVS : public Device {
+public:
+    int a, b, cp, cn, k = -1;
+    double gain;
+    char type() const override { return 'e'; }
+    int branch() const override { return k; }
+    void setup(Circuit& ckt) override { k = ckt.addBranch("i(" + name + ")"); }
+    void load(LoadCtx& c) override {
+        c.A.add(a, k, 1);
+        c.A.add(b, k, -1);
+        c.A.add(k, a, 1);
+        c.A.add(k, b, -1);
+        c.A.add(k, cp, -gain);
+        c.A.add(k, cn, gain);
+    }
+};
+
+class VCCS : public Device {
+public:
+    int a, b, cp, cn;
+    double gm;
+    char type() const override { return 'g'; }
+    void load(LoadCtx& c) override {
+        c.A.add(a, cp, gm);
+        c.A.add(a, cn, -gm);
+        c.A.add(b, cp, -gm);
+        c.A.add(b, cn, gm);
+    }
+};
+
+class CCCS : public Device {
+public:
+    int a, b, ctrl = -1;
+    double gain;
+    std::string ref;
+    char type() const override { return 'f'; }
+    void setup(Circuit& ckt) override {
+        Device* d = ckt.find(ref);
+        if (!d || d->type() != 'v') throw ParseError(line, name + ": no voltage source " + ref);
+        ctrl = d->branch();
+    }
+    void load(LoadCtx& c) override {
+        c.A.add(a, ctrl, gain);
+        c.A.add(b, ctrl, -gain);
+    }
+};
+
+class CCVS : public Device {
+public:
+    int a, b, k = -1, ctrl = -1;
+    double r;
+    std::string ref;
+    char type() const override { return 'h'; }
+    int branch() const override { return k; }
+    void setup(Circuit& ckt) override {
+        k = ckt.addBranch("i(" + name + ")");
+        Device* d = ckt.find(ref);
+        if (!d || d->type() != 'v') throw ParseError(line, name + ": no voltage source " + ref);
+        ctrl = d->branch();
+    }
+    void load(LoadCtx& c) override {
+        c.A.add(a, k, 1);
+        c.A.add(b, k, -1);
+        c.A.add(k, a, 1);
+        c.A.add(k, b, -1);
+        c.A.add(k, ctrl, -r);
+    }
+};
+
+// ------------------------------------------------------------------ diode
+
+class Diode : public Device {
+public:
+    int a, k, ai = -1;  // ai: internal anode when RS > 0
+    double is, n, rs, bv, ibv, area;
+    bool off = false;
+    double vte = 0, vcrit = 0, tbv = 0;
+    double vdOld = 0, cd = 0, gd = 0;
+    char type() const override { return 'd'; }
+
+    void setup(Circuit& ckt) override {
+        ai = rs > 0 ? ckt.node(name + "#a") : a;
+        vte = n * ckt.opt.vt();
+        double isa = is * area;
+        vcrit = vte * std::log(vte / (M_SQRT2 * isa));
+        tbv = bv;
+        if (bv > 0) {
+            // Shift the breakdown knee so the current at -bv is ibv, as ngspice does.
+            double cbv = ibv * area, vt = ckt.opt.vt();
+            if (cbv < isa * bv / vt) {
+                tbv = bv;
+            } else {
+                double xbv = bv - vte * std::log(1 + cbv / isa);
+                for (int it = 0; it < 25; it++) {
+                    xbv = bv - vte * std::log(cbv / isa + 1 - xbv / vt);
+                    double xcbv = isa * (std::exp((bv - xbv) / vte) - 1 + xbv / vt);
+                    if (std::fabs(xcbv - cbv) <= ckt.opt.reltol * cbv) break;
+                }
+                tbv = xbv;
+            }
+        }
+    }
+
+    double limit(LoadCtx& c, double vd) {
+        if (c.initJct) return off ? 0.0 : vcrit;
+        bool lim = false;
+        if (bv > 0 && vd < std::min(0.0, -tbv + 10 * vte)) {
+            double vt = -(vd + tbv);
+            vt = pnjlim(vt, -(vdOld + tbv), vte, vcrit, lim);
+            vd = -(vt + tbv);
+        } else {
+            vd = pnjlim(vd, vdOld, vte, vcrit, lim);
+        }
+        if (lim) c.noncon++;
+        return vd;
+    }
+
+    void load(LoadCtx& c) override {
+        if (rs > 0) c.addG(a, ai, area / rs);
+        double vd = limit(c, c.v(ai) - c.v(k));
+        auto j = junctionIV(vd, is * area, vte, bv > 0 ? tbv : 0, c.opt.gmin);
+        cd = j.i;
+        gd = j.g;
+        vdOld = vd;
+        c.addNonlinear(ai, k, cd, {{ai, k, gd, vd}});
+    }
+
+    std::string opInfo(const std::vector<double>&) const override {
+        return fmtOp({{"vd", vdOld}, {"id", cd}, {"gd", gd}});
+    }
+};
+
+// -------------------------------------------------------------------- BJT
+
+class BJT : public Device {
+public:
+    int c, b, e, ci, bi, ei;  // external and internal (after RC, RB, RE) nodes
+    double pol;               // +1 npn, -1 pnp
+    double is, bf, nf, vaf, ikf, ise, ne, br, nr, var, ikr, isc, nc, rb, rc, re, area;
+    bool off = false;
+    double vt = 0, vcrit = 0;
+    double vbeOld = 0, vbcOld = 0;
+    // operating point
+    double cc = 0, cb = 0, gm = 0, go = 0, gpi = 0, gmu = 0;
+    char type() const override { return 'q'; }
+
+    void setup(Circuit& ckt) override {
+        ci = rc > 0 ? ckt.node(name + "#c") : c;
+        bi = rb > 0 ? ckt.node(name + "#b") : b;
+        ei = re > 0 ? ckt.node(name + "#e") : e;
+        vt = ckt.opt.vt();
+        vcrit = vt * std::log(vt / (M_SQRT2 * is * area));
+    }
+
+    void load(LoadCtx& ctx) override {
+        if (rc > 0) ctx.addG(c, ci, area / rc);
+        if (rb > 0) ctx.addG(b, bi, area / rb);
+        if (re > 0) ctx.addG(e, ei, area / re);
+        double vbe = pol * (ctx.v(bi) - ctx.v(ei));
+        double vbc = pol * (ctx.v(bi) - ctx.v(ci));
+        if (ctx.initJct) {
+            vbe = off ? 0 : vcrit;
+            vbc = 0;
+        } else {
+            bool l1 = false, l2 = false;
+            vbe = pnjlim(vbe, vbeOld, vt, vcrit, l1);
+            vbc = pnjlim(vbc, vbcOld, vt, vcrit, l2);
+            if (l1 || l2) ctx.noncon++;
+        }
+        vbeOld = vbe;
+        vbcOld = vbc;
+        evaluate(vbe, vbc, ctx.opt.gmin);
+        // Collector current flows c -> e, base current b -> e.
+        ctx.addNonlinear(ci, ei, pol * cc, {{bi, ei, gm + go, pol * vbe}, {bi, ci, -(go + gmu), pol * vbc}});
+        ctx.addNonlinear(bi, ei, pol * cb, {{bi, ei, gpi, pol * vbe}, {bi, ci, gmu, pol * vbc}});
+    }
+
+    // Gummel-Poon DC equations (ngspice bjtload without excess phase).
+    double gbe = 0, gbc = 0, cbe = 0, cbc = 0, qb = 1;
+    void evaluate(double vbe, double vbc, double gmin) {
+        double csat = is * area, c2 = ise * area, c4 = isc * area;
+        double vtn = vt * nf, vtnr = vt * nr;
+        auto fwd = junctionIV(vbe, csat, vtn, 0, 0);
+        cbe = fwd.i, gbe = fwd.g;
+        double cben = 0, gben = 0;
+        if (c2 > 0) {
+            double ee = std::exp(vbe / (ne * vt));
+            cben = c2 * (ee - 1);
+            gben = c2 * ee / (ne * vt);
+        }
+        gben += gmin;
+        cben += gmin * vbe;
+        auto rev = junctionIV(vbc, csat, vtnr, 0, 0);
+        cbc = rev.i, gbc = rev.g;
+        double cbcn = 0, gbcn = 0;
+        if (c4 > 0) {
+            double ee = std::exp(vbc / (nc * vt));
+            cbcn = c4 * (ee - 1);
+            gbcn = c4 * ee / (nc * vt);
+        }
+        gbcn += gmin;
+        cbcn += gmin * vbc;
+        double ova = vaf > 0 ? 1 / vaf : 0, ovb = var > 0 ? 1 / var : 0;
+        double oik = ikf > 0 ? 1 / (ikf * area) : 0, oikr = ikr > 0 ? 1 / (ikr * area) : 0;
+        double q1 = 1 / (1 - ova * vbc - ovb * vbe);
+        double dqbdve, dqbdvc;
+        if (oik == 0 && oikr == 0) {
+            qb = q1;
+            dqbdve = q1 * qb * ovb;
+            dqbdvc = q1 * qb * ova;
+        } else {
+            double q2 = oik * cbe + oikr * cbc;
+            double arg = std::max(0.0, 1 + 4 * q2);
+            double sqarg = arg != 0 ? std::sqrt(arg) : 1;
+            qb = q1 * (1 + sqarg) / 2;
+            dqbdve = q1 * (qb * ovb + oik * gbe / sqarg);
+            dqbdvc = q1 * (qb * ova + oikr * gbc / sqarg);
+        }
+        cc = (cbe - cbc) / qb - cbc / br - cbcn;
+        cb = cbe / bf + cben + cbc / br + cbcn;
+        gpi = gbe / bf + gben;
+        gmu = gbc / br + gbcn;
+        go = (gbc + (cbe - cbc) * dqbdvc / qb) / qb;
+        gm = (gbe - (cbe - cbc) * dqbdve / qb) / qb - go;
+    }
+
+    std::string opInfo(const std::vector<double>&) const override {
+        return fmtOp({{"vbe", pol * vbeOld}, {"vce", pol * (vbeOld - vbcOld)}, {"ic", pol * cc}, {"ib", pol * cb},
+                      {"gm", gm}, {"beta", cb != 0 ? cc / cb : 0}});
+    }
+};
+
+// ----------------------------------------------------------------- MOSFET
+
+class MOSFET : public Device {
+public:
+    int d, g, s, bk;
+    double pol;  // +1 nmos, -1 pmos
+    double vto, kp, gamma, phi, lambda, is, l, w, ld;
+    bool off = false;
+    double vt = 0, beta = 0, vbi = 0;
+    double vgsOld = 0, vdsOld = 0, vbsOld = 0;
+    int mode = 1;
+    double cdrain = 0, gmv = 0, gds = 0, gmbs = 0, cbs = 0, gbs = 0, cbd = 0, gbd = 0, von = 0, vdsat = 0;
+    char type() const override { return 'm'; }
+
+    void setup(Circuit& ckt) override {
+        vt = ckt.opt.vt();
+        double leff = l - 2 * ld;
+        if (leff <= 0) throw ParseError(line, name + ": effective channel length is not positive");
+        beta = kp * w / leff;
+        vbi = vto - gamma * std::sqrt(phi);  // in polarity-adjusted terms
+    }
+
+    void load(LoadCtx& c) override {
+        double vbs = pol * (c.v(bk) - c.v(s));
+        double vgs = pol * (c.v(g) - c.v(s));
+        double vds = pol * (c.v(d) - c.v(s));
+        if (c.initJct) {
+            if (off) vbs = vgs = vds = 0;
+            else vbs = -1, vgs = vto, vds = 0;
+        } else {
+            double vgd = vgs - vds, vgdOld = vgsOld - vdsOld;
+            if (vdsOld >= 0) {
+                vgs = fetlim(vgs, vgsOld, von);
+                vds = vgs - vgd;
+                vds = limvds(vds, vdsOld);
+                vgd = vgs - vds;
+            } else {
+                vgd = fetlim(vgd, vgdOld, von);
+                vds = vgs - vgd;
+                vds = -limvds(-vds, -vdsOld);
+                vgs = vgd + vds;
+            }
+            bool lim = false;
+            if (vds >= 0) {
+                vbs = pnjlim(vbs, vbsOld, vt, vcritBulk(), lim);
+            } else {
+                double vbd = pnjlim(vbs - vds, vbsOld - vdsOld, vt, vcritBulk(), lim);
+                vbs = vbd + vds;
+            }
+            if (lim) c.noncon++;
+        }
+        vgsOld = vgs, vdsOld = vds, vbsOld = vbs;
+        evaluate(vgs, vds, vbs, c.opt.gmin);
+        int dp = mode == 1 ? d : s, sp = mode == 1 ? s : d;
+        double vgsp = mode == 1 ? vgs : vgs - vds, vdsp = vds * mode, vbsp = mode == 1 ? vbs : vbs - vds;
+        c.addNonlinear(dp, sp, pol * cdrain,
+                       {{g, sp, gmv, pol * vgsp}, {dp, sp, gds, pol * vdsp}, {bk, sp, gmbs, pol * vbsp}});
+        c.addNonlinear(bk, s, pol * cbs, {{bk, s, gbs, pol * vbs}});
+        c.addNonlinear(bk, d, pol * cbd, {{bk, d, gbd, pol * (vbs - vds)}});
+    }
+
+    double vcritBulk() const { return vt * std::log(vt / (M_SQRT2 * is)); }
+
+    // Shichman-Hodges, as in ngspice mos1load.
+    void evaluate(double vgs, double vds, double vbs, double gmin) {
+        double vbd = vbs - vds;
+        auto bulk = [&](double vb, double& cur, double& gg) {
+            if (vb <= -3 * vt) {
+                gg = gmin;
+                cur = gg * vb - is;
+            } else {
+                double e = std::exp(std::min(709.0, vb / vt));
+                gg = is * e / vt + gmin;
+                cur = is * (e - 1) + gmin * vb;
+            }
+        };
+        bulk(vbs, cbs, gbs);
+        bulk(vbd, cbd, gbd);
+        mode = vds >= 0 ? 1 : -1;
+        double vbx = mode == 1 ? vbs : vbd;
+        double sarg;
+        if (vbx <= 0) {
+            sarg = std::sqrt(phi - vbx);
+        } else {
+            sarg = std::sqrt(phi);
+            sarg = std::max(0.0, sarg - vbx / (sarg + sarg));
+        }
+        von = vbi + gamma * sarg;
+        double vgst = (mode == 1 ? vgs : vgs - vds) - von;
+        vdsat = std::max(vgst, 0.0);
+        double arg = sarg <= 0 ? 0 : gamma / (sarg + sarg);
+        double vdsm = vds * mode;
+        if (vgst <= 0) {
+            cdrain = gmv = gds = gmbs = 0;
+        } else {
+            double betap = beta * (1 + lambda * vdsm);
+            if (vgst <= vdsm) {
+                cdrain = betap * vgst * vgst * 0.5;
+                gmv = betap * vgst;
+                gds = lambda * beta * vgst * vgst * 0.5;
+            } else {
+                cdrain = betap * vdsm * (vgst - 0.5 * vdsm);
+                gmv = betap * vdsm;
+                gds = betap * (vgst - vdsm) + lambda * beta * vdsm * (vgst - 0.5 * vdsm);
+            }
+            gmbs = gmv * arg;
+        }
+    }
+
+    std::string opInfo(const std::vector<double>&) const override {
+        const char* region = cdrain == 0 ? "cutoff" : (vdsOld * mode >= vdsat ? "sat" : "linear");
+        return fmtOp({{"vgs", pol * vgsOld}, {"vds", pol * vdsOld}, {"id", pol * mode * cdrain}, {"gm", gmv},
+                      {"gds", gds}}) +
+               "  " + region;
+    }
+};
+
+// ---------------------------------------------------------------- builder
+
+double param(const ModelCard* m, const char* key, double def) {
+    if (!m) return def;
+    auto it = m->params.find(key);
+    return it == m->params.end() ? def : it->second;
+}
+
+void checkParams(Circuit& ckt, const ModelCard& m, const std::set<std::string>& known) {
+    for (const auto& [k, v] : m.params)
+        if (!known.count(k))
+            ckt.warnings.push_back("line " + std::to_string(m.line) + ": model " + m.name + ": ignored parameter " + k);
+}
+
+const ModelCard& model(const Netlist& net, const Element& e, std::initializer_list<const char*> types) {
+    auto it = net.models.find(e.model);
+    if (it == net.models.end()) throw ParseError(e.line, e.name + ": unknown model " + e.model);
+    for (const char* t : types)
+        if (it->second.type == t) return it->second;
+    throw ParseError(e.line, e.name + ": model " + e.model + " has type " + it->second.type);
+}
+
+void applyOptions(Options& o, const std::map<std::string, std::string>& opts, std::vector<std::string>& warn) {
+    for (const auto& [k, v] : opts) {
+        auto num = [&](const char* what) {
+            auto p = parseNumber(v);
+            if (!p) throw ParseError(0, std::string("option ") + what + " needs a number");
+            return *p;
+        };
+        if (k == "reltol") o.reltol = num("reltol");
+        else if (k == "abstol") o.abstol = num("abstol");
+        else if (k == "vntol") o.vntol = num("vntol");
+        else if (k == "chgtol") o.chgtol = num("chgtol");
+        else if (k == "trtol") o.trtol = num("trtol");
+        else if (k == "gmin") o.gmin = num("gmin");
+        else if (k == "itl1") o.itl1 = int(num("itl1"));
+        else if (k == "itl4") o.itl4 = int(num("itl4"));
+        else if (k == "temp") o.temp = num("temp");
+        else if (k == "method") {
+            if (v != "trap" && v != "gear" && v != "euler")
+                throw ParseError(0, "option method must be trap, gear or euler");
+            o.method = v;
+        } else if (k == "solver") {
+            if (v != "dense" && v != "sparse") throw ParseError(0, "option solver must be dense or sparse");
+            o.dense = v == "dense";
+        } else {
+            warn.push_back("ignored option " + k);
+        }
+    }
+}
+
+}  // namespace
+
+int Circuit::node(const std::string& name) {
+    if (name == "0") return -1;
+    auto it = nodes_.find(name);
+    if (it != nodes_.end()) return it->second;
+    int u = int(names_.size());
+    nodes_[name] = u;
+    names_.push_back("v(" + name + ")");
+    isVoltage_.push_back(1);
+    return u;
+}
+
+int Circuit::findNode(const std::string& name) const {
+    if (name == "0" || name == "gnd") return -1;
+    auto it = nodes_.find(name);
+    return it == nodes_.end() ? -2 : it->second;
+}
+
+int Circuit::addBranch(const std::string& label) {
+    names_.push_back(label);
+    isVoltage_.push_back(0);
+    return int(names_.size()) - 1;
+}
+
+int Circuit::addStates(int count) {
+    int s = states_;
+    states_ += count;
+    return s;
+}
+
+Device* Circuit::find(const std::string& name) const {
+    auto it = byName_.find(name);
+    return it == byName_.end() ? nullptr : it->second;
+}
+
+Circuit buildCircuit(const Netlist& net) {
+    Circuit ckt;
+    ckt.title = net.title;
+    ckt.netlist = net;
+    ckt.warnings = net.warnings;
+    applyOptions(ckt.opt, net.options, ckt.warnings);
+    if (ckt.opt.temp != 27) ckt.warnings.push_back("temperature effects are not modeled; using 27 C");
+    ckt.opt.temp = 27;
+
+    for (const auto& e : net.elements) {
+        std::unique_ptr<Device> dev;
+        auto n = [&](int i) { return ckt.node(e.nodes[i]); };
+        switch (e.type) {
+            case 'r': {
+                auto d = std::make_unique<Resistor>();
+                d->a = n(0), d->b = n(1), d->g = 1 / e.value;
+                dev = std::move(d);
+                break;
+            }
+            case 'c': {
+                auto d = std::make_unique<Capacitor>();
+                d->a = n(0), d->b = n(1), d->c = e.value;
+                dev = std::move(d);
+                break;
+            }
+            case 'l': {
+                auto d = std::make_unique<Inductor>();
+                d->a = n(0), d->b = n(1), d->l = e.value;
+                dev = std::move(d);
+                break;
+            }
+            case 'v': {
+                auto d = std::make_unique<VSource>();
+                d->a = n(0), d->b = n(1), d->src = e.src;
+                dev = std::move(d);
+                break;
+            }
+            case 'i': {
+                auto d = std::make_unique<ISource>();
+                d->a = n(0), d->b = n(1), d->src = e.src;
+                dev = std::move(d);
+                break;
+            }
+            case 'e': {
+                auto d = std::make_unique<VCVS>();
+                d->a = n(0), d->b = n(1), d->cp = n(2), d->cn = n(3), d->gain = e.value;
+                dev = std::move(d);
+                break;
+            }
+            case 'g': {
+                auto d = std::make_unique<VCCS>();
+                d->a = n(0), d->b = n(1), d->cp = n(2), d->cn = n(3), d->gm = e.value;
+                dev = std::move(d);
+                break;
+            }
+            case 'f': {
+                auto d = std::make_unique<CCCS>();
+                d->a = n(0), d->b = n(1), d->gain = e.value, d->ref = e.refs[0];
+                dev = std::move(d);
+                break;
+            }
+            case 'h': {
+                auto d = std::make_unique<CCVS>();
+                d->a = n(0), d->b = n(1), d->r = e.value, d->ref = e.refs[0];
+                dev = std::move(d);
+                break;
+            }
+            case 'd': {
+                const ModelCard& m = model(net, e, {"d"});
+                checkParams(ckt, m, {"is", "n", "rs", "cjo", "cj0", "vj", "m", "fc", "tt", "bv", "ibv"});
+                auto d = std::make_unique<Diode>();
+                d->a = n(0), d->k = n(1);
+                d->is = param(&m, "is", 1e-14), d->n = param(&m, "n", 1), d->rs = param(&m, "rs", 0);
+                d->bv = param(&m, "bv", 0), d->ibv = param(&m, "ibv", 1e-3);
+                d->area = e.value, d->off = e.off;
+                dev = std::move(d);
+                break;
+            }
+            case 'q': {
+                const ModelCard& m = model(net, e, {"npn", "pnp"});
+                checkParams(ckt, m, {"is", "bf", "nf", "vaf", "va", "ikf", "ik", "ise", "ne", "br", "nr", "var", "vb",
+                                     "ikr", "isc", "nc", "rb", "rc", "re", "cje", "vje", "pe", "mje", "me", "cjc",
+                                     "vjc", "pc", "mjc", "mc", "tf", "tr", "fc"});
+                auto d = std::make_unique<BJT>();
+                d->c = n(0), d->b = n(1), d->e = n(2);
+                d->pol = m.type == "npn" ? 1 : -1;
+                d->is = param(&m, "is", 1e-16), d->bf = param(&m, "bf", 100), d->nf = param(&m, "nf", 1);
+                d->vaf = param(&m, "vaf", param(&m, "va", 0)), d->ikf = param(&m, "ikf", param(&m, "ik", 0));
+                d->ise = param(&m, "ise", 0), d->ne = param(&m, "ne", 1.5);
+                d->br = param(&m, "br", 1), d->nr = param(&m, "nr", 1);
+                d->var = param(&m, "var", param(&m, "vb", 0)), d->ikr = param(&m, "ikr", 0);
+                d->isc = param(&m, "isc", 0), d->nc = param(&m, "nc", 2);
+                d->rb = param(&m, "rb", 0), d->rc = param(&m, "rc", 0), d->re = param(&m, "re", 0);
+                d->area = e.value, d->off = e.off;
+                dev = std::move(d);
+                break;
+            }
+            case 'm': {
+                const ModelCard& m = model(net, e, {"nmos", "pmos"});
+                checkParams(ckt, m, {"level", "vto", "vt0", "kp", "gamma", "phi", "lambda", "is", "ld", "cbd", "cbs",
+                                     "pb", "mj", "fc", "cgso", "cgdo", "cgbo"});
+                auto d = std::make_unique<MOSFET>();
+                d->d = n(0), d->g = n(1), d->s = n(2), d->bk = n(3);
+                d->pol = m.type == "nmos" ? 1 : -1;
+                d->vto = d->pol * param(&m, "vto", param(&m, "vt0", 0));
+                d->kp = param(&m, "kp", 2e-5), d->gamma = param(&m, "gamma", 0), d->phi = param(&m, "phi", 0.6);
+                d->lambda = param(&m, "lambda", 0), d->is = param(&m, "is", 1e-14), d->ld = param(&m, "ld", 0);
+                auto get = [&](const char* k) {
+                    auto it = e.params.find(k);
+                    return it == e.params.end() ? 100e-6 : it->second;
+                };
+                d->l = get("l"), d->w = get("w");
+                d->off = e.off;
+                dev = std::move(d);
+                break;
+            }
+            case 'k':
+                throw ParseError(e.line, e.name + ": coupled inductors are not supported yet");
+            default:
+                throw ParseError(e.line, "unsupported element " + e.name);
+        }
+        dev->name = e.name;
+        dev->line = e.line;
+        ckt.byName_[e.name] = dev.get();
+        ckt.devices.push_back(std::move(dev));
+    }
+    for (auto& d : ckt.devices) d->setup(ckt);
+    for (const auto& [node, v] : net.ic)
+        if (ckt.findNode(node) == -2) throw ParseError(0, ".ic names unknown node " + node);
+    for (const auto& [node, v] : net.nodeset)
+        if (ckt.findNode(node) == -2) throw ParseError(0, ".nodeset names unknown node " + node);
+    return ckt;
+}
+
+// Lets the simulator sweep a source's DC value.
+void setSourceOverride(Device* d, bool on, double value) {
+    if (auto* v = dynamic_cast<VSource*>(d)) v->overridden = on, v->overrideValue = value;
+    else if (auto* i = dynamic_cast<ISource*>(d)) i->overridden = on, i->overrideValue = value;
+    else throw std::runtime_error(d->name + " is not an independent source");
+}
+
+}  // namespace ts
