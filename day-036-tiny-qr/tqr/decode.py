@@ -236,7 +236,7 @@ def decode_matrix(m: np.ndarray, uncertain: np.ndarray | None = None, try_mirror
     attempts = [(m, uncertain, False)]
     if try_mirror:
         attempts.append((m.T, None if uncertain is None else uncertain.T, True))
-    last: Exception | None = None
+    first: Exception | None = None
     for mat, unc, mirrored in attempts:
         try:
             level, mask, fdist = read_format(mat)
@@ -249,5 +249,5 @@ def decode_matrix(m: np.ndarray, uncertain: np.ndarray | None = None, try_mirror
             text = "".join(t for kind, t in segs if kind in ("numeric", "alphanumeric", "byte", "kanji"))
             return Decoded(text, version, level, mask, data, segs, corrected, used, fdist, mirrored)
         except DecodeError as e:
-            last = e
-    raise last  # type: ignore[misc]
+            first = first or e  # report why the straight reading failed
+    raise first  # type: ignore[misc]
