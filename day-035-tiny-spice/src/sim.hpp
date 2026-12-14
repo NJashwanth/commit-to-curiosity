@@ -38,6 +38,7 @@ public:
 
     std::vector<double> op();
     Result dc(const AnalysisCard& a);
+    Result tran(const AnalysisCard& a);
     Result run(const AnalysisCard& a);
 
     Stats stats;
@@ -50,6 +51,9 @@ public:
         double gshunt = 0;
         int maxIter = 100;
         bool initJct = false;
+        bool useWave = false;
+        bool uic = false;
+        StateStore* st = nullptr;
         const std::map<int, double>* force = nullptr;  // unknown -> value, held by a stiff conductance
     };
     // Iterates to convergence from x; returns false if it ran out of
@@ -59,7 +63,9 @@ public:
 private:
     std::vector<double> solveLinear();
     std::string singularMessage(int column) const;
-    std::vector<double> opWith(const std::map<int, double>* force);
+    std::vector<double> opWith(const NewtonParams& base);
+    void loadOnce(const std::vector<double>& x, const NewtonParams& p);
+    double truncation(const StateStore& st, const std::vector<double>& times, double h) const;
 
     Circuit& ckt_;
     Assembler<double> A_;

@@ -29,7 +29,54 @@ struct Options {
 
 enum class Mode { DC, TRAN };
 
-struct StateStore;  // charges and their currents over time (transient)
+// Charges (and fluxes) with their currents at the point being solved (index
+// 0) and the last three accepted timepoints, plus the integration formula that
+// turns a charge into a current: i0 = ag0 q0 + (history).
+struct StateStore {
+    enum Method { EULER, TRAP, GEAR };
+    std::vector<double> q[4], i[4];
+    Method method = TRAP;
+    int order = 1;
+    double h = 0, h1 = 0;  // this step and the previous one
+    double ag0 = 0;
+
+    explicit StateStore(int n = 0) {
+        for (int k = 0; k < 4; k++) q[k].assign(n, 0.0), i[k].assign(n, 0.0);
+    }
+    int size() const { return int(q[0].size()); }
+
+    void setStep(Method m, int ord, double step, double prev) {
+        method = m, order = ord, h = step, h1 = prev;
+        if (order == 1) ag0 = 1 / h;
+        else if (method == TRAP) ag0 = 2 / h;
+        else ag0 = (1 + 2 * (h / h1)) / (h * (1 + h / h1));
+    }
+    // Current through state s given its charge q[0][s].
+    double integrate(int s) {
+        double cur;
+        if (order == 1) {
+            cur = (q[0][s] - q[1][s]) / h;
+        } else if (method == TRAP) {
+            cur = 2 / h * (q[0][s] - q[1][s]) - i[1][s];
+        } else {
+            // Variable-step BDF2.
+            double r = h / h1;
+            double a1 = -(1 + r) / h, a2 = r * r / (h * (1 + r));
+            cur = ag0 * q[0][s] + a1 * q[1][s] + a2 * q[2][s];
+        }
+        i[0][s] = cur;
+        return cur;
+    }
+    // After an accepted step: shift the history back one slot.
+    void accept() {
+        for (int k = 3; k > 0; k--) q[k] = q[k - 1], i[k] = i[k - 1];
+    }
+    // After the operating point: every past slot holds the DC charges.
+    void startFromDC() {
+        for (int k = 1; k < 4; k++) q[k] = q[0];
+        for (int k = 0; k < 4; k++) std::fill(i[k].begin(), i[k].end(), 0.0);
+    }
+};
 
 class Device;
 
@@ -43,6 +90,8 @@ struct LoadCtx {
     double time = 0;
     double srcFactor = 1;  // source stepping scales independent sources
     bool initJct = false;  // first iteration: start junctions near conduction
+    bool useWave = false;  // sources follow their transient function at `time`
+    bool uic = false;      // initial state from IC= values, not a solved point
     int noncon = 0;        // devices bump this when they limit a voltage
     StateStore* st = nullptr;
 
@@ -74,6 +123,25 @@ struct LoadCtx {
             A.add(b, c.p, -c.g);
             A.add(b, c.n, c.g);
             ieq -= c.g * c.vlim;
+        }
+        addI(a, b, ieq);
+    }
+    // A stored charge q between a and b with partials dq/d(v(p) - v(n)). At
+    // DC it only records q (the element is open); in a transient it becomes
+    // the current dq/dt from the integration formula, linearized the same way.
+    void addCharge(int s, int a, int b, double q, std::initializer_list<Ctrl> dq) {
+        if (!st) return;
+        st->q[0][s] = q;
+        if (mode != Mode::TRAN) return;
+        double i = st->integrate(s);
+        double ieq = i;
+        for (const auto& c : dq) {
+            double g = st->ag0 * c.g;
+            A.add(a, c.p, g);
+            A.add(a, c.n, -g);
+            A.add(b, c.p, -g);
+            A.add(b, c.n, g);
+            ieq -= g * c.vlim;
         }
         addI(a, b, ieq);
     }
@@ -111,6 +179,8 @@ public:
     virtual void setup(Circuit&) {}
     virtual void load(LoadCtx&) = 0;
     virtual void loadAC(ACCtx&) const {}
+    // Transient settings that source defaults depend on.
+    virtual void prepareTran(double /*tstep*/, double /*tstop*/) {}
     // Times where a source has a corner the timestep must land on.
     virtual void breakpoints(double /*tstop*/, std::vector<double>&) const {}
     // The branch unknown carrying this device's current, if it has one.

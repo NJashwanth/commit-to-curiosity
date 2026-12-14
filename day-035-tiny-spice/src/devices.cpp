@@ -97,6 +97,93 @@ JunctionIV junctionIV(double vd, double is, double vte, double bv, double gmin) 
     return r;
 }
 
+Depletion depletion(double v, double cj0, double vj, double m, double fc) {
+    if (cj0 == 0) return {};
+    double fcv = fc * vj;
+    if (v < fcv) {
+        double arg = 1 - v / vj;
+        double sarg = std::exp(-m * std::log(arg));
+        return {vj * cj0 * (1 - arg * sarg) / (1 - m), cj0 * sarg};
+    }
+    // Above fc * vj SPICE continues the capacitance linearly.
+    double f1 = vj * (1 - std::pow(1 - fc, 1 - m)) / (1 - m);
+    double f2 = std::pow(1 - fc, 1 + m), f3 = 1 - fc * (1 + m);
+    double czof2 = cj0 / f2;
+    return {cj0 * f1 + czof2 * (f3 * (v - fcv) + m / (2 * vj) * (v * v - fcv * fcv)), czof2 * (f3 + m * v / vj)};
+}
+
+// ------------------------------------------------------------- waveforms
+
+namespace {
+double arg(const SourceSpec& s, size_t k, double def) {
+    return k < s.fnArgs.size() && !(k >= 2 && s.fnArgs[k] == 0 && def != 0 && s.fn != "sin") ? s.fnArgs[k] : def;
+}
+}  // namespace
+
+double waveform(const SourceSpec& s, double t, double tstep, double tstop) {
+    const auto& a = s.fnArgs;
+    if (s.fn == "pulse") {
+        double v1 = a[0], v2 = a[1];
+        double td = arg(s, 2, 0), tr = arg(s, 3, tstep), tf = arg(s, 4, tstep);
+        double pw = arg(s, 5, tstop), per = arg(s, 6, tstop);
+        if (t < td) return v1;
+        double tt = t - td;
+        if (per > 0 && tt > per) tt -= per * std::floor(tt / per);
+        if (tt < tr) return v1 + (v2 - v1) * tt / tr;
+        if (tt <= tr + pw) return v2;
+        if (tt < tr + pw + tf) return v2 + (v1 - v2) * (tt - tr - pw) / tf;
+        return v1;
+    }
+    if (s.fn == "sin") {
+        double vo = a[0], va = a[1], freq = a[2] != 0 ? a[2] : 1 / tstop;
+        double td = arg(s, 3, 0), theta = arg(s, 4, 0), phase = arg(s, 5, 0) * M_PI / 180;
+        if (t < td) return vo + va * std::sin(phase);
+        return vo + va * std::exp(-(t - td) * theta) * std::sin(2 * M_PI * freq * (t - td) + phase);
+    }
+    if (s.fn == "exp") {
+        double v1 = a[0], v2 = a[1];
+        double td1 = arg(s, 2, 0), tau1 = arg(s, 3, tstep);
+        double td2 = arg(s, 4, td1 + tstep), tau2 = arg(s, 5, tstep);
+        if (t < td1) return v1;
+        double v = v1 + (v2 - v1) * (1 - std::exp(-(t - td1) / tau1));
+        if (t >= td2) v += (v1 - v2) * (1 - std::exp(-(t - td2) / tau2));
+        return v;
+    }
+    if (s.fn == "pwl") {
+        if (t <= a[0]) return a[1];
+        for (size_t k = 2; k < a.size(); k += 2) {
+            if (t <= a[k]) {
+                double t0 = a[k - 2], v0 = a[k - 1], t1 = a[k], v1 = a[k + 1];
+                return t1 == t0 ? v1 : v0 + (v1 - v0) * (t - t0) / (t1 - t0);
+            }
+        }
+        return a[a.size() - 1];
+    }
+    return s.dc;
+}
+
+void waveformBreakpoints(const SourceSpec& s, double tstep, double tstop, std::vector<double>& out) {
+    if (s.fn == "pulse") {
+        double td = arg(s, 2, 0), tr = arg(s, 3, tstep), tf = arg(s, 4, tstep);
+        double pw = arg(s, 5, tstop), per = arg(s, 6, tstop);
+        for (double base = td; base <= tstop; base += per) {
+            for (double off : {0.0, tr, tr + pw, tr + pw + tf})
+                if (base + off <= tstop) out.push_back(base + off);
+            if (per <= 0) break;
+        }
+    } else if (s.fn == "sin") {
+        double td = arg(s, 3, 0);
+        if (td > 0 && td <= tstop) out.push_back(td);
+    } else if (s.fn == "exp") {
+        double td1 = arg(s, 2, 0), td2 = arg(s, 4, td1 + tstep);
+        for (double t : {td1, td2})
+            if (t > 0 && t <= tstop) out.push_back(t);
+    } else if (s.fn == "pwl") {
+        for (size_t k = 0; k < s.fnArgs.size(); k += 2)
+            if (s.fnArgs[k] <= tstop) out.push_back(s.fnArgs[k]);
+    }
+}
+
 // -------------------------------------------------------------- devices
 
 namespace {
@@ -127,25 +214,71 @@ public:
 
 class Capacitor : public Device {
 public:
-    int a, b;
+    int a, b, st = -1;
     double c;
+    bool hasIc = false;
+    double ic = 0;
     char type() const override { return 'c'; }
-    void load(LoadCtx&) override {}  // open at DC
+    void setup(Circuit& ckt) override { st = ckt.addStates(1); }
+    void load(LoadCtx& x) override {
+        double v = x.v(a) - x.v(b);
+        if (x.uic && hasIc) v = ic;
+        x.addCharge(st, a, b, c * v, {{a, b, c, v}});
+    }
 };
 
 class Inductor : public Device {
 public:
-    int a, b, k = -1;
+    int a, b, k = -1, st = -1;
     double l;
+    bool hasIc = false;
+    double ic = 0;
     char type() const override { return 'l'; }
     int branch() const override { return k; }
-    void setup(Circuit& ckt) override { k = ckt.addBranch("i(" + name + ")"); }
+    void setup(Circuit& ckt) override {
+        k = ckt.addBranch("i(" + name + ")");
+        st = ckt.addStates(1);
+    }
+    double current(const LoadCtx& c) const { return c.uic && hasIc ? ic : c.v(k); }
     void load(LoadCtx& c) override {
-        // A short at DC: v(a) - v(b) = 0, branch current k flows a -> b.
+        // v(a) - v(b) = d(flux)/dt, a short at DC; branch current k flows a -> b.
         c.A.add(a, k, 1);
         c.A.add(b, k, -1);
         c.A.add(k, a, 1);
         c.A.add(k, b, -1);
+        fluxTerm(c, k, k, st, l, current(c));
+    }
+    // Adds -d(flux)/dt to branch row `row` for flux = m * (current of `col`).
+    static void fluxTerm(LoadCtx& c, int row, int col, int s, double m, double i) {
+        if (!c.st) return;
+        c.st->q[0][s] = m * i;
+        if (c.mode != Mode::TRAN) return;
+        double vf = c.st->integrate(s);
+        double geq = c.st->ag0 * m;
+        c.A.add(row, col, -geq);
+        c.rhs[row] += vf - geq * i;
+    }
+};
+
+class Mutual : public Device {
+public:
+    std::string r1, r2;
+    double k;
+    Inductor *l1 = nullptr, *l2 = nullptr;
+    double m = 0;
+    int st = -1;
+    char type() const override { return 'k'; }
+    void setup(Circuit& ckt) override {
+        l1 = dynamic_cast<Inductor*>(ckt.find(r1));
+        l2 = dynamic_cast<Inductor*>(ckt.find(r2));
+        if (!l1 || !l2) throw ParseError(line, name + ": no inductor " + (l1 ? r2 : r1));
+        m = k * std::sqrt(l1->l * l2->l);
+        st = ckt.addStates(2);
+    }
+    void load(LoadCtx& c) override {
+        // Each winding sees M times the rate of change of the other's current.
+        Inductor::fluxTerm(c, l1->k, l2->k, st, m, l2->current(c));
+        Inductor::fluxTerm(c, l2->k, l1->k, st + 1, m, l1->current(c));
     }
 };
 
@@ -154,11 +287,19 @@ public:
     int a, b, k = -1;
     SourceSpec src;
     bool overridden = false;
-    double overrideValue = 0;
+    double overrideValue = 0, tstep = 0, tstop = 0;
     char type() const override { return 'v'; }
     int branch() const override { return k; }
     void setup(Circuit& ckt) override { k = ckt.addBranch("i(" + name + ")"); }
-    double value(const LoadCtx& c) const { return (overridden ? overrideValue : src.dc) * c.srcFactor; }
+    void prepareTran(double step, double stop) override { tstep = step, tstop = stop; }
+    void breakpoints(double stop, std::vector<double>& out) const override {
+        waveformBreakpoints(src, tstep, stop, out);
+    }
+    double value(const LoadCtx& c) const {
+        if (overridden) return overrideValue * c.srcFactor;
+        if (c.useWave && !src.fn.empty()) return waveform(src, c.time, tstep, tstop) * c.srcFactor;
+        return src.dc * c.srcFactor;
+    }
     void load(LoadCtx& c) override {
         c.A.add(a, k, 1);
         c.A.add(b, k, -1);
@@ -176,9 +317,16 @@ public:
     int a, b;
     SourceSpec src;
     bool overridden = false;
-    double overrideValue = 0;
+    double overrideValue = 0, tstep = 0, tstop = 0;
     char type() const override { return 'i'; }
-    void load(LoadCtx& c) override { c.addI(a, b, (overridden ? overrideValue : src.dc) * c.srcFactor); }
+    void prepareTran(double step, double stop) override { tstep = step, tstop = stop; }
+    void breakpoints(double stop, std::vector<double>& out) const override {
+        waveformBreakpoints(src, tstep, stop, out);
+    }
+    void load(LoadCtx& c) override {
+        double v = overridden ? overrideValue : c.useWave && !src.fn.empty() ? waveform(src, c.time, tstep, tstop) : src.dc;
+        c.addI(a, b, v * c.srcFactor);
+    }
 };
 
 class VCVS : public Device {
@@ -255,14 +403,16 @@ public:
 class Diode : public Device {
 public:
     int a, k, ai = -1;  // ai: internal anode when RS > 0
-    double is, n, rs, bv, ibv, area;
+    double is, n, rs, bv, ibv, area, cjo, vj, m, fc, tt;
     bool off = false;
     double vte = 0, vcrit = 0, tbv = 0;
-    double vdOld = 0, cd = 0, gd = 0;
+    double vdOld = 0, cd = 0, gd = 0, cap = 0;
+    int st = -1;
     char type() const override { return 'd'; }
 
     void setup(Circuit& ckt) override {
         ai = rs > 0 ? ckt.node(name + "#a") : a;
+        if (cjo > 0 || tt > 0) st = ckt.addStates(1);
         vte = n * ckt.opt.vt();
         double isa = is * area;
         vcrit = vte * std::log(vte / (M_SQRT2 * isa));
@@ -286,6 +436,7 @@ public:
 
     double limit(LoadCtx& c, double vd) {
         if (c.initJct) return off ? 0.0 : vcrit;
+        if (c.uic) return vd;
         bool lim = false;
         if (bv > 0 && vd < std::min(0.0, -tbv + 10 * vte)) {
             double vt = -(vd + tbv);
@@ -306,6 +457,11 @@ public:
         gd = j.g;
         vdOld = vd;
         c.addNonlinear(ai, k, cd, {{ai, k, gd, vd}});
+        if (st >= 0) {
+            auto dep = depletion(vd, cjo * area, vj, m, fc);
+            cap = tt * gd + dep.c;
+            c.addCharge(st, ai, k, tt * cd + dep.q, {{ai, k, cap, vd}});
+        }
     }
 
     std::string opInfo(const std::vector<double>&) const override {
@@ -320,14 +476,18 @@ public:
     int c, b, e, ci, bi, ei;  // external and internal (after RC, RB, RE) nodes
     double pol;               // +1 npn, -1 pnp
     double is, bf, nf, vaf, ikf, ise, ne, br, nr, var, ikr, isc, nc, rb, rc, re, area;
+    double cje, vje, mje, cjc, vjc, mjc, tf, tr, fc;
     bool off = false;
     double vt = 0, vcrit = 0;
     double vbeOld = 0, vbcOld = 0;
     // operating point
     double cc = 0, cb = 0, gm = 0, go = 0, gpi = 0, gmu = 0;
+    double capbe = 0, capbc = 0, geqcb = 0;
+    int st = -1;
     char type() const override { return 'q'; }
 
     void setup(Circuit& ckt) override {
+        if (cje > 0 || cjc > 0 || tf > 0 || tr > 0) st = ckt.addStates(2);
         ci = rc > 0 ? ckt.node(name + "#c") : c;
         bi = rb > 0 ? ckt.node(name + "#b") : b;
         ei = re > 0 ? ckt.node(name + "#e") : e;
@@ -344,7 +504,7 @@ public:
         if (ctx.initJct) {
             vbe = off ? 0 : vcrit;
             vbc = 0;
-        } else {
+        } else if (!ctx.uic) {
             bool l1 = false, l2 = false;
             vbe = pnjlim(vbe, vbeOld, vt, vcrit, l1);
             vbc = pnjlim(vbc, vbcOld, vt, vcrit, l2);
@@ -356,10 +516,26 @@ public:
         // Collector current flows c -> e, base current b -> e.
         ctx.addNonlinear(ci, ei, pol * cc, {{bi, ei, gm + go, pol * vbe}, {bi, ci, -(go + gmu), pol * vbc}});
         ctx.addNonlinear(bi, ei, pol * cb, {{bi, ei, gpi, pol * vbe}, {bi, ci, gmu, pol * vbc}});
+        if (st >= 0) {
+            // Diffusion charge tf * cbe / qb (with its pull on vbc) plus depletion.
+            double cbeq = cbe, gbeq = gbe;
+            geqcb = 0;
+            if (tf > 0 && vbe > 0) {
+                cbeq = cbe / qb;
+                gbeq = (gbe - cbeq * dqbdveS) / qb;
+                geqcb = -tf * cbeq * dqbdvcS / qb;
+            }
+            auto de = depletion(vbe, cje * area, vje, mje, fc);
+            auto dc = depletion(vbc, cjc * area, vjc, mjc, fc);
+            capbe = tf * gbeq + de.c;
+            capbc = tr * gbc + dc.c;
+            ctx.addCharge(st, bi, ei, pol * (tf * cbeq + de.q), {{bi, ei, capbe, pol * vbe}, {bi, ci, geqcb, pol * vbc}});
+            ctx.addCharge(st + 1, bi, ci, pol * (tr * cbc + dc.q), {{bi, ci, capbc, pol * vbc}});
+        }
     }
 
     // Gummel-Poon DC equations (ngspice bjtload without excess phase).
-    double gbe = 0, gbc = 0, cbe = 0, cbc = 0, qb = 1;
+    double gbe = 0, gbc = 0, cbe = 0, cbc = 0, qb = 1, dqbdveS = 0, dqbdvcS = 0;
     void evaluate(double vbe, double vbc, double gmin) {
         double csat = is * area, c2 = ise * area, c4 = isc * area;
         double vtn = vt * nf, vtnr = vt * nr;
@@ -399,6 +575,7 @@ public:
             dqbdve = q1 * (qb * ovb + oik * gbe / sqarg);
             dqbdvc = q1 * (qb * ova + oikr * gbc / sqarg);
         }
+        dqbdveS = dqbdve, dqbdvcS = dqbdvc;
         cc = (cbe - cbc) / qb - cbc / br - cbcn;
         cb = cbe / bf + cben + cbc / br + cbcn;
         gpi = gbe / bf + gben;
@@ -420,6 +597,9 @@ public:
     int d, g, s, bk;
     double pol;  // +1 nmos, -1 pmos
     double vto, kp, gamma, phi, lambda, is, l, w, ld;
+    double cbd0, cbs0, pb, mj, fc, cgso, cgdo, cgbo;
+    int st = -1;
+    double capbd = 0, capbs = 0;
     bool off = false;
     double vt = 0, beta = 0, vbi = 0;
     double vgsOld = 0, vdsOld = 0, vbsOld = 0;
@@ -433,6 +613,7 @@ public:
         if (leff <= 0) throw ParseError(line, name + ": effective channel length is not positive");
         beta = kp * w / leff;
         vbi = vto - gamma * std::sqrt(phi);  // in polarity-adjusted terms
+        if (cbd0 > 0 || cbs0 > 0 || cgso > 0 || cgdo > 0 || cgbo > 0) st = ckt.addStates(5);
     }
 
     void load(LoadCtx& c) override {
@@ -442,7 +623,7 @@ public:
         if (c.initJct) {
             if (off) vbs = vgs = vds = 0;
             else vbs = -1, vgs = vto, vds = 0;
-        } else {
+        } else if (!c.uic) {
             double vgd = vgs - vds, vgdOld = vgsOld - vdsOld;
             if (vdsOld >= 0) {
                 vgs = fetlim(vgs, vgsOld, von);
@@ -472,6 +653,19 @@ public:
                        {{g, sp, gmv, pol * vgsp}, {dp, sp, gds, pol * vdsp}, {bk, sp, gmbs, pol * vbsp}});
         c.addNonlinear(bk, s, pol * cbs, {{bk, s, gbs, pol * vbs}});
         c.addNonlinear(bk, d, pol * cbd, {{bk, d, gbd, pol * (vbs - vds)}});
+        if (st >= 0) {
+            // Fixed overlap capacitances and the two bulk junctions.
+            double vg = c.v(g), vdn = c.v(d), vsn = c.v(s), vb = c.v(bk);
+            double cgs = cgso * w, cgd = cgdo * w, cgb = cgbo * l;
+            c.addCharge(st, g, s, cgs * (vg - vsn), {{g, s, cgs, vg - vsn}});
+            c.addCharge(st + 1, g, d, cgd * (vg - vdn), {{g, d, cgd, vg - vdn}});
+            c.addCharge(st + 2, g, bk, cgb * (vg - vb), {{g, bk, cgb, vg - vb}});
+            auto jd = depletion(vbs - vds, cbd0, pb, mj, fc);
+            auto js = depletion(vbs, cbs0, pb, mj, fc);
+            capbd = jd.c, capbs = js.c;
+            c.addCharge(st + 3, bk, d, pol * jd.q, {{bk, d, jd.c, pol * (vbs - vds)}});
+            c.addCharge(st + 4, bk, s, pol * js.q, {{bk, s, js.c, pol * vbs}});
+        }
     }
 
     double vcritBulk() const { return vt * std::log(vt / (M_SQRT2 * is)); }
@@ -639,12 +833,15 @@ Circuit buildCircuit(const Netlist& net) {
             case 'c': {
                 auto d = std::make_unique<Capacitor>();
                 d->a = n(0), d->b = n(1), d->c = e.value;
+                if (e.params.count("ic")) d->hasIc = true, d->ic = e.params.at("ic");
                 dev = std::move(d);
                 break;
             }
             case 'l': {
                 auto d = std::make_unique<Inductor>();
                 d->a = n(0), d->b = n(1), d->l = e.value;
+                if (e.params.count("ic")) d->hasIc = true, d->ic = e.params.at("ic");
+                if (e.value == 0) throw ParseError(e.line, e.name + ": zero inductance");
                 dev = std::move(d);
                 break;
             }
@@ -691,6 +888,8 @@ Circuit buildCircuit(const Netlist& net) {
                 d->a = n(0), d->k = n(1);
                 d->is = param(&m, "is", 1e-14), d->n = param(&m, "n", 1), d->rs = param(&m, "rs", 0);
                 d->bv = param(&m, "bv", 0), d->ibv = param(&m, "ibv", 1e-3);
+                d->cjo = param(&m, "cjo", param(&m, "cj0", 0)), d->vj = param(&m, "vj", 1);
+                d->m = param(&m, "m", 0.5), d->fc = param(&m, "fc", 0.5), d->tt = param(&m, "tt", 0);
                 d->area = e.value, d->off = e.off;
                 dev = std::move(d);
                 break;
@@ -710,6 +909,11 @@ Circuit buildCircuit(const Netlist& net) {
                 d->var = param(&m, "var", param(&m, "vb", 0)), d->ikr = param(&m, "ikr", 0);
                 d->isc = param(&m, "isc", 0), d->nc = param(&m, "nc", 2);
                 d->rb = param(&m, "rb", 0), d->rc = param(&m, "rc", 0), d->re = param(&m, "re", 0);
+                d->cje = param(&m, "cje", 0), d->vje = param(&m, "vje", param(&m, "pe", 0.75));
+                d->mje = param(&m, "mje", param(&m, "me", 0.33));
+                d->cjc = param(&m, "cjc", 0), d->vjc = param(&m, "vjc", param(&m, "pc", 0.75));
+                d->mjc = param(&m, "mjc", param(&m, "mc", 0.33));
+                d->tf = param(&m, "tf", 0), d->tr = param(&m, "tr", 0), d->fc = param(&m, "fc", 0.5);
                 d->area = e.value, d->off = e.off;
                 dev = std::move(d);
                 break;
@@ -724,6 +928,9 @@ Circuit buildCircuit(const Netlist& net) {
                 d->vto = d->pol * param(&m, "vto", param(&m, "vt0", 0));
                 d->kp = param(&m, "kp", 2e-5), d->gamma = param(&m, "gamma", 0), d->phi = param(&m, "phi", 0.6);
                 d->lambda = param(&m, "lambda", 0), d->is = param(&m, "is", 1e-14), d->ld = param(&m, "ld", 0);
+                d->cbd0 = param(&m, "cbd", 0), d->cbs0 = param(&m, "cbs", 0), d->pb = param(&m, "pb", 0.8);
+                d->mj = param(&m, "mj", 0.5), d->fc = param(&m, "fc", 0.5);
+                d->cgso = param(&m, "cgso", 0), d->cgdo = param(&m, "cgdo", 0), d->cgbo = param(&m, "cgbo", 0);
                 auto get = [&](const char* k) {
                     auto it = e.params.find(k);
                     return it == e.params.end() ? 100e-6 : it->second;
@@ -733,8 +940,12 @@ Circuit buildCircuit(const Netlist& net) {
                 dev = std::move(d);
                 break;
             }
-            case 'k':
-                throw ParseError(e.line, e.name + ": coupled inductors are not supported yet");
+            case 'k': {
+                auto d = std::make_unique<Mutual>();
+                d->r1 = e.refs[0], d->r2 = e.refs[1], d->k = e.value;
+                dev = std::move(d);
+                break;
+            }
             default:
                 throw ParseError(e.line, "unsupported element " + e.name);
         }

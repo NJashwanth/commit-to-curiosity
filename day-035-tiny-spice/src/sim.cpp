@@ -27,6 +27,8 @@ bool Simulator::newton(std::vector<double>& x, const NewtonParams& p) {
         ctx.time = p.time;
         ctx.srcFactor = p.srcFactor;
         ctx.initJct = p.initJct && iter == 0;
+        ctx.useWave = p.useWave;
+        ctx.st = p.st;
         for (auto& d : ckt_.devices) d->load(ctx);
         for (int u = 0; u < n; u++) {
             if (!ckt_.isVoltage(u)) continue;
@@ -63,19 +65,19 @@ bool Simulator::newton(std::vector<double>& x, const NewtonParams& p) {
     return false;
 }
 
-std::vector<double> Simulator::opWith(const std::map<int, double>* force) {
+std::vector<double> Simulator::opWith(const NewtonParams& base) {
     const Options& o = ckt_.opt;
     std::vector<double> x(ckt_.size(), 0.0);
+    const std::map<int, double>* force = base.force;
     // .nodeset: a first solve with the nodes held, then let go.
     std::map<int, double> nodeset;
     for (const auto& [name, v] : ckt_.netlist.nodeset) {
         int u = ckt_.findNode(name);
         if (u >= 0) nodeset[u] = v;
     }
-    NewtonParams p;
+    NewtonParams p = base;
     p.maxIter = o.itl1;
     p.initJct = true;
-    p.force = force;
     if (!nodeset.empty() && !force) {
         NewtonParams q = p;
         q.force = &nodeset;
@@ -134,7 +136,147 @@ std::vector<double> Simulator::opWith(const std::map<int, double>* force) {
     throw ConvergenceError("operating point did not converge (tried Newton, gmin stepping and source stepping)");
 }
 
-std::vector<double> Simulator::op() { return opWith(nullptr); }
+std::vector<double> Simulator::op() { return opWith(NewtonParams{}); }
+
+// One load pass without solving, to record charges at a known solution.
+void Simulator::loadOnce(const std::vector<double>& x, const NewtonParams& p) {
+    A_.clear();
+    std::fill(rhs_.begin(), rhs_.end(), 0.0);
+    LoadCtx ctx{A_, rhs_, x, ckt_.opt};
+    ctx.mode = Mode::DC;
+    ctx.useWave = p.useWave;
+    ctx.uic = p.uic;
+    ctx.st = p.st;
+    for (auto& d : ckt_.devices) d->load(ctx);
+}
+
+// SPICE's local truncation error estimate: the (order+1)th divided
+// difference of each charge over the last timepoints, scaled by the method's
+// error constant, gives the largest step that keeps the error in each
+// current within trtol times its tolerance.
+double Simulator::truncation(const StateStore& st, const std::vector<double>& times, double h) const {
+    const Options& o = ckt_.opt;
+    int k = st.order;
+    double factor = k == 1 ? 0.5 : (st.method == StateStore::TRAP ? 1.0 / 12 : 2.0 / 9);
+    double best = 1e300;
+    for (int s = 0; s < st.size(); s++) {
+        double d[4];
+        for (int j = 0; j <= k + 1; j++) d[j] = st.q[j][s];
+        for (int level = 1; level <= k + 1; level++)
+            for (int j = 0; j + level <= k + 1; j++) d[j] = (d[j] - d[j + 1]) / (times[j] - times[j + level]);
+        double volttol = o.abstol + o.reltol * std::max(std::fabs(st.i[0][s]), std::fabs(st.i[1][s]));
+        double chargetol =
+            o.reltol * std::max({std::fabs(st.q[0][s]), std::fabs(st.q[1][s]), o.chgtol}) / h;
+        double tol = std::max(volttol, chargetol);
+        double del = o.trtol * tol / std::max(o.abstol, factor * std::fabs(d[0]));
+        if (k == 2) del = std::sqrt(del);
+        best = std::min(best, del);
+    }
+    return best;
+}
+
+Result Simulator::tran(const AnalysisCard& a) {
+    const Options& o = ckt_.opt;
+    Result r;
+    r.kind = Result::TRAN;
+    r.xname = "time";
+    double tstop = a.tstop, tstep = a.tstep;
+    double tmax = a.tmax > 0 ? a.tmax : std::min(tstep, (tstop - a.tstart) / 50);
+    double hmin = 1e-11 * tmax;
+    StateStore::Method method = o.method == "gear" ? StateStore::GEAR
+                                : o.method == "euler" ? StateStore::EULER
+                                                      : StateStore::TRAP;
+    for (auto& d : ckt_.devices) d->prepareTran(tstep, tstop);
+    std::vector<double> bps{tstop};
+    if (a.tstart > 0) bps.push_back(a.tstart);
+    for (auto& d : ckt_.devices) d->breakpoints(tstop, bps);
+    std::sort(bps.begin(), bps.end());
+    bps.erase(std::unique(bps.begin(), bps.end(), [&](double x, double y) { return y - x < hmin; }), bps.end());
+
+    StateStore st(ckt_.numStates());
+    NewtonParams base;
+    base.useWave = true;
+    base.st = &st;
+    std::map<int, double> ics;
+    for (const auto& [name, v] : ckt_.netlist.ic) ics[ckt_.findNode(name)] = v;
+    std::vector<double> x(ckt_.size(), 0.0);
+    if (a.uic) {
+        for (const auto& [u, v] : ics) x[u] = v;
+        base.uic = true;
+        loadOnce(x, base);
+        base.uic = false;
+    } else {
+        if (!ics.empty()) base.force = &ics;
+        x = opWith(base);
+        base.force = nullptr;
+        loadOnce(x, base);
+    }
+    st.startFromDC();
+
+    std::vector<double> times{0, 0, -1, -2};  // time of each StateStore slot
+    int history = 0;                           // accepted steps so far
+    double t = 0;
+    if (a.tstart == 0) r.x.push_back(0), r.sol.push_back(x);
+    double h = std::min(tstop / 100, tstep) / 10;
+    double hprev = h;
+    bool afterBreak = true;
+    size_t nextBp = 0;
+    NewtonParams p = base;
+    p.mode = Mode::TRAN;
+    p.maxIter = o.itl4;
+    while (t < tstop * (1 - 1e-12)) {
+        while (nextBp < bps.size() && bps[nextBp] <= t + hmin) nextBp++;
+        double bp = nextBp < bps.size() ? bps[nextBp] : tstop;
+        h = std::min(h, tmax);
+        bool hitBreak = false;
+        if (t + h >= bp - hmin) {
+            h = bp - t;
+            hitBreak = true;
+        } else if (t + 2 * h > bp) {
+            h = (bp - t) / 2;  // avoid a sliver of a step just before the breakpoint
+        }
+        int order = (afterBreak || method == StateStore::EULER || history < 1) ? 1 : 2;
+        st.setStep(method, order, h, hprev);
+        std::vector<double> y = x;
+        p.time = t + h;
+        bool ok = newton(y, p);
+        if (!ok) {
+            stats.rejected++;
+            h /= 8;
+            afterBreak = true;
+            if (h < hmin) throw ConvergenceError("timestep too small at t=" + std::to_string(t));
+            continue;
+        }
+        double hnew = 2 * h;
+        if (history >= order) {
+            times[0] = t + h;
+            hnew = std::min(hnew, truncation(st, times, h));
+            if (hnew < 0.9 * h && h > hmin * 10) {
+                stats.rejected++;
+                h = std::max(hnew, hmin);
+                continue;
+            }
+        }
+        // Accept.
+        stats.accepted++;
+        st.accept();
+        times[0] = t + h;
+        for (int k = 3; k > 0; k--) times[k] = times[k - 1];
+        t += h;
+        history++;
+        x = y;
+        if (t >= a.tstart - hmin) r.x.push_back(t), r.sol.push_back(x);
+        hprev = h;
+        afterBreak = hitBreak;
+        h = hnew;
+        if (hitBreak) {
+            double following = nextBp + 1 < bps.size() ? bps[nextBp + 1] : tstop;
+            if (following > t) h = std::min(h, 0.1 * std::max(following - t, hmin * 10));
+            if (h <= 0) h = tmax;
+        }
+    }
+    return r;
+}
 
 Result Simulator::dc(const AnalysisCard& a) {
     Result r;
@@ -190,6 +332,8 @@ Result Simulator::run(const AnalysisCard& a) {
     switch (a.kind) {
         case AnalysisCard::DC:
             return dc(a);
+        case AnalysisCard::TRAN:
+            return tran(a);
         case AnalysisCard::OP:
         default: {
             Result r;
