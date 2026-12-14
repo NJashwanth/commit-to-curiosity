@@ -104,7 +104,7 @@ def cmd_verify(args) -> int:
 def cmd_robustness(args) -> int:
     r = ex.robustness(args.per_kind, args.seed)
     n = r["per_kind"]
-    print(f"read rate on simulated camera pictures ({n} per row, versions 1-15, 3-6 px modules)")
+    print(f"read rate on simulated camera pictures ({n} per row, 10 to 300 characters, 3 to 6 px modules)")
     print(f"  {'distortion':<14} {'tiny-qr':>8} {'zxing-cpp':>10} {'opencv':>8}")
     totals = {"tiny-qr": 0, "zxing-cpp": 0, "opencv": 0}
     for kind, row in r["rows"].items():

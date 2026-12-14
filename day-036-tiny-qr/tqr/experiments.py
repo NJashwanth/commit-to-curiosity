@@ -74,7 +74,7 @@ def verify(cases: int = 300, seed: int = 0) -> dict:
         if dec.decode_matrix(q.modules).text == text:
             out["self_decode"] += 1
         img = render.to_image(q.modules, scale=4)
-        if zxingcpp and [r.text for r in zxingcpp.read_barcodes(img)] == [text]:
+        if zxingcpp and [r.text for r in zxingcpp.read_barcodes(img, formats=zxingcpp.BarcodeFormat.QRCode)] == [text]:
             out["zxing_reads_ours"] += 1
         if det is not None:
             s, _, _ = det.detectAndDecode(np.asarray(img))
