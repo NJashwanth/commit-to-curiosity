@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="white"/>
+<text x="70" y="24" font-size="14">CMOS inverter: transfer curve and a switching edge</text>
+<line x1="70" x2="740" y1="370" y2="370" stroke="#e5e7eb"/>
+<text x="64" y="374" text-anchor="end">0</text>
+<line x1="70" x2="740" y1="304" y2="304" stroke="#e5e7eb"/>
+<text x="64" y="308" text-anchor="end">660m</text>
+<line x1="70" x2="740" y1="238" y2="238" stroke="#e5e7eb"/>
+<text x="64" y="242" text-anchor="end">1.32</text>
+<line x1="70" x2="740" y1="172" y2="172" stroke="#e5e7eb"/>
+<text x="64" y="176" text-anchor="end">1.98</text>
+<line x1="70" x2="740" y1="106" y2="106" stroke="#e5e7eb"/>
+<text x="64" y="110" text-anchor="end">2.64</text>
+<line x1="70" x2="740" y1="40" y2="40" stroke="#e5e7eb"/>
+<text x="64" y="44" text-anchor="end">3.3</text>
+<line x1="70" x2="70" y1="40" y2="370" stroke="#e5e7eb"/>
+<text x="70" y="386" text-anchor="middle">0</text>
+<line x1="204" x2="204" y1="40" y2="370" stroke="#e5e7eb"/>
+<text x="204" y="386" text-anchor="middle">660m</text>
+<line x1="338" x2="338" y1="40" y2="370" stroke="#e5e7eb"/>
+<text x="338" y="386" text-anchor="middle">1.32</text>
+<line x1="472" x2="472" y1="40" y2="370" stroke="#e5e7eb"/>
+<text x="472" y="386" text-anchor="middle">1.98</text>
+<line x1="606" x2="606" y1="40" y2="370" stroke="#e5e7eb"/>
+<text x="606" y="386" text-anchor="middle">2.64</text>
+<line x1="740" x2="740" y1="40" y2="370" stroke="#e5e7eb"/>
+<text x="740" y="386" text-anchor="middle">3.3</text>
+<rect x="70" y="40" width="670" height="330" fill="none" stroke="#9ca3af"/>
+<text x="405" y="408" text-anchor="middle">vin</text>
+<polyline fill="none" stroke-width="1.5" stroke="#2563eb" points="70.00,40.00 80.15,40.00 90.30,40.00 100.45,40.00 110.61,40.00 120.76,40.00 130.91,40.00 141.06,40.00 151.21,40.00 161.36,40.00 171.52,40.00 181.67,40.00 191.82,40.00 201.97,40.00 212.12,40.00 222.27,40.08 232.42,40.35 242.58,40.80 252.73,41.47 262.88,42.37 273.03,43.53 283.18,44.98 293.33,46.76 303.48,48.90 313.64,51.48 323.79,54.56 333.94,58.26 344.09,62.70 354.24,68.11 364.39,74.84 374.55,83.51 384.70,95.57 394.85,116.58 405.00,285.65 415.15,312.66 425.30,325.42 435.45,334.29 445.61,341.07 455.76,346.49 465.91,350.93 476.06,354.61 486.21,357.69 496.36,360.28 506.52,362.45 516.67,364.27 526.82,365.77 536.97,367.00 547.12,367.99 557.27,368.75 567.42,369.32 577.58,369.71 587.73,369.93 597.88,370.00 608.03,370.00 618.18,370.00 628.33,370.00 638.48,370.00 648.64,370.00 658.79,370.00 668.94,370.00 679.09,370.00 689.24,370.00 699.39,370.00 709.55,370.00 719.70,370.00 729.85,370.00 740.00,370.00 "/>
+<text x="732" y="54" text-anchor="end" fill="#2563eb">v(out)</text>
+</svg>
