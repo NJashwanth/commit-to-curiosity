@@ -1,0 +1,5 @@
+build/
+tspice
+out/
+*.profraw
+*.profdata
