@@ -267,7 +267,10 @@ void gc_print_stats(FILE *out) {
         fprintf(out, "promoted       %.1f MiB, barrier %llu calls, %llu remembered\n",
                 (double)s->bytes_promoted / 1048576.0, (unsigned long long)s->barrier_calls,
                 (unsigned long long)s->barrier_remembered);
-    fprintf(out, "peak live      %.1f KiB\n", (double)s->peak_live / 1024.0);
+    if (gc_cfg.kind == GC_GEN && s->major == 0)
+        fprintf(out, "peak live      not measured (live data is only counted in a major collection)\n");
+    else
+        fprintf(out, "peak live      %.1f KiB\n", (double)s->peak_live / 1024.0);
 }
 
 /* ---- verifier ---- */

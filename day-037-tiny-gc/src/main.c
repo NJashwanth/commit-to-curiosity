@@ -1,6 +1,7 @@
 /* tgc: run Scheme programs under any of the four collectors. */
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -182,6 +183,10 @@ static char *slurp_fd(int fd) {
     return b.s;
 }
 
+/* Wall-clock limit for each child in seconds, 0 for none. A child that
+ * runs out of time is killed and counts as a failure. */
+static double child_limit;
+
 static ChildRun run_child(const Options *o, const char *src) {
     ChildRun c;
     memset(&c, 0, sizeof c);
@@ -193,7 +198,12 @@ static ChildRun run_child(const Options *o, const char *src) {
     pid_t pid = fork();
     if (pid == 0) {
         close(res_pipe[0]);
-        dup2(err_fd, 2);   /* the verifier and the prelude report on stderr */
+        dup2(err_fd, 2);
+        if (child_limit > 0) {
+            struct itimerval it = {{0, 0}, {(long)child_limit,
+                                            (long)((child_limit - (long)child_limit) * 1e6)}};
+            setitimer(ITIMER_REAL, &it, NULL);
+        }   /* the verifier and the prelude report on stderr */
         FILE *out = fdopen(out_fd, "w"), *err = fdopen(err_fd, "w");
         RunResult r = run_program(o, src, out, err, 1);
         fclose(out);
@@ -227,14 +237,22 @@ static int cmd_compare(Options *o, const char *src) {
     int same = 1;
     printf("%-10s %8s %8s %6s %10s %10s %10s %9s\n", "collector", "time s", "gc s", "gcs",
            "max pause", "copied", "traced", "peak live");
+    int unmeasured = 0;
     for (int k = 0; k < GC_NKINDS; k++) {
         o->gc.kind = (GcKind)k;
         ChildRun c = run_child(o, src);
         const GcStats *s = &c.result.stats;
-        printf("%-10s %8.3f %8.3f %6llu %8.2fms %8.1fMB %8.1fMB %7.1fMB%s\n", gc_kind_name(o->gc.kind),
+        char live[32];
+        if (o->gc.kind == GC_GEN && s->major == 0) {
+            snprintf(live, sizeof live, "%9s", "*");
+            unmeasured = 1;
+        } else {
+            snprintf(live, sizeof live, "%7.1fMB", (double)s->peak_live / 1048576.0);
+        }
+        printf("%-10s %8.3f %8.3f %6llu %8.2fms %8.1fMB %8.1fMB %s%s\n", gc_kind_name(o->gc.kind),
                c.result.seconds, s->gc_seconds, (unsigned long long)s->collections,
                s->max_pause * 1e3, (double)s->bytes_copied / 1048576.0,
-               (double)s->bytes_traced / 1048576.0, (double)s->peak_live / 1048576.0,
+               (double)s->bytes_traced / 1048576.0, live,
                c.status == 0 ? "" : c.status == 1 ? "  (error)" : "  (crashed)");
         if (c.status) same = 0;
         if (!reference) {
@@ -245,15 +263,31 @@ static int cmd_compare(Options *o, const char *src) {
         }
         free_child(&c);
     }
+    if (unmeasured) printf("* gen had no major collection, so it never counted its live data\n");
     printf("%s\n", same ? "all four collectors printed the same output"
                         : "the collectors disagree");
     free(reference);
     return same ? 0 : 1;
 }
 
+/* The smallest heap each collector runs the program in. Near that size a
+ * collector can spend nearly all its time collecting, so a heap only counts
+ * if the run finishes within 5 times its time in a 256 MiB heap (and at
+ * least 2 seconds). */
 static int cmd_minheap(Options *o, const char *src) {
     for (int k = 0; k < GC_NKINDS; k++) {
         o->gc.kind = (GcKind)k;
+        o->gc.heap_bytes = (size_t)256 << 20;
+        child_limit = 0;
+        ChildRun big = run_child(o, src);
+        double t = big.result.seconds;
+        int big_ok = big.status == 0;
+        free_child(&big);
+        if (!big_ok) {
+            printf("%-10s fails even in 256 MiB\n", gc_kind_name(o->gc.kind));
+            continue;
+        }
+        child_limit = t * 5 > 2 ? t * 5 : 2;
         size_t lo = 64 << 10, hi = 64 << 10;
         for (;;) {
             o->gc.heap_bytes = hi;
@@ -275,6 +309,7 @@ static int cmd_minheap(Options *o, const char *src) {
         }
         printf("%-10s %8.0f KiB\n", gc_kind_name(o->gc.kind), (double)hi / 1024.0);
     }
+    child_limit = 0;
     return 0;
 }
 
