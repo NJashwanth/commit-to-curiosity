@@ -132,6 +132,7 @@ extern const Collector marksweep_collector, copy_collector, compact_collector,
 /* Bitmap mark-compact over an address range made of parseable segments;
  * used by compact and by gen's full collections. Returns the new top. */
 uint64_t *bitmap_compact(uint64_t *lo, uint64_t *hi, Space *segs, int nsegs);
+void bitmap_compact_free(void);
 
 /* Set by gen to the nursery's bounds; empty for the other collectors. */
 extern uint64_t *gc_young_lo, *gc_young_hi;

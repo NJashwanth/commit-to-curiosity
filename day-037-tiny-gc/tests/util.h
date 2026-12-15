@@ -6,7 +6,7 @@
 #include "../src/rt.h"
 
 /* Every collector the tests run against. */
-static const GcKind ALL_KINDS[] = {GC_MARKSWEEP};
+static const GcKind ALL_KINDS[] = {GC_MARKSWEEP, GC_COPY, GC_COMPACT};
 #define NKINDS ((int)(sizeof ALL_KINDS / sizeof ALL_KINDS[0]))
 
 void tg_setup(GcKind kind, size_t heap_bytes);

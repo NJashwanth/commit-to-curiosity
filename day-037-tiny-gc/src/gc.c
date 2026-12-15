@@ -17,8 +17,6 @@ static unsigned stress_count;
 static unsigned stress_collections;
 
 /* WEAK-STUBS */
-extern const Collector copy_collector __attribute__((weak));
-extern const Collector compact_collector __attribute__((weak));
 extern const Collector gen_collector __attribute__((weak));
 
 static Value **roots;

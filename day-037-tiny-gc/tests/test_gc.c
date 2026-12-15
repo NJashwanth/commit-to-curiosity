@@ -272,3 +272,105 @@ TEST(marksweep_bug_keep_marks_is_caught) {
     CHECK_CONTAINS(msg, "mark bit");
     tg_teardown();
 }
+
+/* ---- copying specifics ---- */
+
+TEST(copy_compacts_survivors_in_breadth_first_order) {
+    tg_setup(GC_COPY, 1 << 20);
+    Value v = make_vector(3, V_NIL);
+    gc_root(&v);
+    for (int i = 0; i < 3; i++) {
+        Value p = cons(MAKE_FIX(i), V_NIL);
+        gc_write(v, (size_t)i + 1, p);
+        for (int j = 0; j < 100; j++) cons(V_NIL, V_NIL);   /* garbage between them */
+    }
+    gc_collect(1);
+    /* The vector first, then its three pairs right behind it, no gaps. */
+    uint64_t *base = (uint64_t *)v;
+    CHECK_EQ((uint64_t *)VREF(v, 0), base + 5);
+    CHECK_EQ((uint64_t *)VREF(v, 1), base + 8);
+    CHECK_EQ((uint64_t *)VREF(v, 2), base + 11);
+    CHECK_EQ(gc_heap_used(), (5 + 9) * 8);
+    CHECK_EQ(gc_stats.bytes_copied, (5 + 9) * 8);
+    CHECK_EQ(gc_capacity(), (1 << 20) / 2);
+    tg_teardown();
+}
+
+TEST(copy_bug_no_forward_breaks_sharing) {
+    GcConfig cfg = {.kind = GC_COPY, .heap_bytes = 1 << 20, .bug = BUG_NO_FORWARD};
+    tg_setup_cfg(&cfg);
+    Value shared = cons(MAKE_FIX(1), V_NIL);
+    GC_PUSH(&shared);
+    Value v = make_vector(2, shared);
+    GC_POP(1);
+    gc_root(&v);
+    gc_collect(1);
+    CHECK(VREF(v, 0) != VREF(v, 1));       /* two copies of one pair */
+    Census c;
+    gc_census(&c);
+    CHECK_EQ(c.objects[T_PAIR], 2);
+    tg_teardown();
+}
+
+TEST(copy_bug_no_forward_never_finishes_a_cycle) {
+    GcConfig cfg = {.kind = GC_COPY, .heap_bytes = 256 << 10, .bug = BUG_NO_FORWARD};
+    tg_setup_cfg(&cfg);
+    Value c = cons(MAKE_FIX(1), V_NIL);
+    gc_write(c, 1, c);
+    gc_root(&c);
+    gc_oom_handler = oom_jump;
+    volatile int hit = 0;
+    if (setjmp(oom_jb) == 0) gc_collect(1);
+    else hit = 1;
+    gc_oom_handler = NULL;
+    CHECK(hit);
+    CHECK_CONTAINS(oom_msg, "to-space overflow");
+    tg_teardown();
+}
+
+/* ---- mark-compact specifics ---- */
+
+TEST(compact_slides_live_objects_down_in_order) {
+    tg_setup(GC_COMPACT, 1 << 20);
+    Value a = cons(MAKE_FIX(1), V_NIL);
+    GC_PUSH(&a);
+    Value b = make_vector(50, MAKE_FIX(0));      /* garbage once dropped */
+    (void)b;
+    Value c = make_string("after the gap", 13);
+    GC_PUSH(&c);
+    Value d = cons(c, a);
+    GC_PUSH(&d);
+    uint64_t *a0 = (uint64_t *)a;
+    gc_collect(1);
+    CHECK_EQ((uint64_t *)a, a0);                 /* the first object stays put */
+    CHECK_EQ((uint64_t *)c, (uint64_t *)a + 3);  /* the string slid into the gap */
+    CHECK_EQ((uint64_t *)d, (uint64_t *)c + SIZE_OF(c) + 1);
+    CHECK(CAR(d) == c && CDR(d) == a);
+    CHECK_STR(str_chars(c), "after the gap");
+    CHECK_EQ(gc_heap_used(), (3 + SIZE_OF(c) + 1 + 3) * 8);
+    CHECK_EQ(gc_stats.bytes_copied, (SIZE_OF(c) + 1 + 3) * 8);
+    GC_POP(3);
+    tg_teardown();
+}
+
+TEST(compact_handles_objects_across_bitmap_blocks) {
+    tg_setup(GC_COMPACT, 4 << 20);
+    Value keep = V_NIL;
+    gc_root(&keep);
+    /* Sizes that straddle 64-word blocks in every way. */
+    for (int i = 0; i < 3000; i++) {
+        Value v = make_vector((size_t)(i % 150), MAKE_FIX(i));
+        if (i % 3 == 0) keep = cons(v, keep);
+    }
+    gc_collect(1);
+    int i = 2999 - 2999 % 3;
+    for (Value p = keep; p != V_NIL; p = CDR(p), i -= 3) {
+        Value v = CAR(p);
+        CHECK_EQ(vec_len(v), (size_t)(i % 150));
+        if (i % 150) CHECK_EQ(VREF(v, i % 150 - 1), MAKE_FIX(i));
+    }
+    CHECK_EQ(i, -3);
+    char msg[256];
+    CHECK_EQ(gc_verify(msg, sizeof msg, NULL), 0);
+    tg_teardown();
+}
