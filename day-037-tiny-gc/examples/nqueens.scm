@@ -1,0 +1,32 @@
+; Every solution to the n-queens problem for n = 1..9, built as lists.
+(define (ok? row dist placed)
+  (or (null? placed)
+      (and (not (= (car placed) (+ row dist)))
+           (not (= (car placed) (- row dist)))
+           (not (= (car placed) row))
+           (ok? row (+ dist 1) (cdr placed)))))
+
+(define (queens n)
+  (let place ((k 0))
+    (if (= k n)
+        '(())
+        (let ((rest (place (+ k 1))))
+          (let collect ((sols rest) (acc '()))
+            (if (null? sols)
+                acc
+                (collect (cdr sols)
+                         (let try ((row 0) (acc acc))
+                           (if (= row n)
+                               acc
+                               (try (+ row 1)
+                                    (if (ok? row 1 (car sols))
+                                        (cons (cons row (car sols)) acc)
+                                        acc)))))))))))
+
+(let loop ((n 1))
+  (when (<= n 9)
+    (let ((sols (queens n)))
+      (display n) (display " queens: ") (display (length sols)) (display " solutions")
+      (when (and (> n 3) (< n 7)) (display ", first ") (display (car sols)))
+      (newline))
+    (loop (+ n 1))))

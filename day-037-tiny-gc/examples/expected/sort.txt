@@ -1,0 +1,5 @@
+round 1: sorted #t, min 0, max 32766, evens 9938, checksum 567911484
+round 2: sorted #t, min 0, max 32765, evens 9987, checksum 161501728
+round 3: sorted #t, min 6, max 32767, evens 10076, checksum 332560507
+round 4: sorted #t, min 2, max 32767, evens 10021, checksum 883066289
+round 5: sorted #t, min 1, max 32765, evens 10092, checksum 232327017

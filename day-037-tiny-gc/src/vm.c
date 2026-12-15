@@ -15,6 +15,18 @@
 
 Buf vm_out;
 uint64_t vm_steps;
+FILE *vm_flush_to;
+
+void vm_flush(void) {
+    if (!vm_flush_to || !vm_out.n) return;
+    fwrite(vm_out.s, 1, vm_out.n, vm_flush_to);
+    vm_out.n = 0;
+    vm_out.s[0] = 0;
+}
+
+static void maybe_flush(void) {
+    if (vm_out.n > 65536) vm_flush();
+}
 
 static Value r_env, r_kont, r_val, r_args, r_fn, r_t1, r_t2, r_t3, r_form;
 static Value *argv_;
@@ -597,9 +609,25 @@ static Value p_string_to_symbol(Value *a, int n) {
     return r;
 }
 
-static Value p_display(Value *a, int n) { (void)n; print_value(&vm_out, a[0], 0); return V_UNSPEC; }
-static Value p_write(Value *a, int n) { (void)n; print_value(&vm_out, a[0], 1); return V_UNSPEC; }
-static Value p_newline(Value *a, int n) { (void)a; (void)n; buf_putc(&vm_out, '\n'); return V_UNSPEC; }
+static Value p_display(Value *a, int n) {
+    (void)n;
+    print_value(&vm_out, a[0], 0);
+    maybe_flush();
+    return V_UNSPEC;
+}
+static Value p_write(Value *a, int n) {
+    (void)n;
+    print_value(&vm_out, a[0], 1);
+    maybe_flush();
+    return V_UNSPEC;
+}
+static Value p_newline(Value *a, int n) {
+    (void)a;
+    (void)n;
+    buf_putc(&vm_out, '\n');
+    maybe_flush();
+    return V_UNSPEC;
+}
 
 static Value p_error(Value *a, int n) {
     Buf b = {0};
@@ -730,6 +758,7 @@ void vm_shutdown(void) {
     argv_ = NULL;
     argc_ = argcap_ = 0;
     buf_free(&vm_out);
+    vm_flush_to = NULL;
 }
 
 int vm_run(const char *src) {

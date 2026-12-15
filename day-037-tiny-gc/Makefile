@@ -7,7 +7,7 @@ LIB_SRC  := $(filter-out src/main.c, $(wildcard src/*.c))
 HEADERS  := $(wildcard src/*.h)
 TEST_SRC := $(wildcard tests/*.c)
 
-.PHONY: all test coverage clean
+.PHONY: all test check oracle coverage clean
 
 all: tgc
 
@@ -21,6 +21,12 @@ build/test_runner: $(LIB_SRC) $(TEST_SRC) $(HEADERS) $(wildcard tests/*.h)
 
 test: build/test_runner
 	./build/test_runner
+
+check: test tgc
+	tests/cli.sh
+
+oracle: tgc
+	oracle/run.sh --stress
 
 coverage:
 	./tests/coverage.sh

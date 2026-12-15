@@ -20,6 +20,7 @@ static uint64_t *arena, *arena_end;
 static uint64_t *lists[NCLASS];   /* index = chunk words */
 static uint64_t *large;           /* chunks of more than 32 words */
 static size_t free_words;
+size_t ms_largest_free;   /* bytes in the biggest hole after the last sweep */
 
 static Value *mstack;
 static size_t msp, mcap;
@@ -153,6 +154,12 @@ static void ms_collect(int full) {
         push_free(run, (size_t)(arena_end - run));
         free_words += (size_t)(arena_end - run);
     }
+    size_t biggest = 0;
+    for (uint64_t *c = large; c; c = NEXT(c))
+        if (OBJ_WORDS(c[0]) > biggest) biggest = OBJ_WORDS(c[0]);
+    for (size_t k = NCLASS - 1; k >= 2 && !biggest; k--)
+        if (lists[k]) biggest = k;
+    ms_largest_free = biggest * 8;
     size_t used = (size_t)(arena_end - arena - free_words) * 8;
     if (used > gc_stats.peak_live) gc_stats.peak_live = used;
     gc_note_pause(gc_now() - t0);

@@ -36,6 +36,8 @@ void vm_shutdown(void);
  * or 1 with the message in rt_errmsg. */
 int vm_run(const char *src);
 extern Buf vm_out;
+extern FILE *vm_flush_to;   /* if set, output is written there as it grows */
+void vm_flush(void);
 extern uint64_t vm_steps;
 
 /* Turns heap exhaustion into an ordinary error; install as gc_oom_handler. */

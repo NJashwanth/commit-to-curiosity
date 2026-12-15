@@ -1,0 +1,9 @@
+1 queens: 1 solutions
+2 queens: 0 solutions
+3 queens: 0 solutions
+4 queens: 2 solutions, first (2 0 3 1)
+5 queens: 10 solutions, first (2 0 3 1 4)
+6 queens: 4 solutions, first (4 2 0 5 3 1)
+7 queens: 40 solutions
+8 queens: 92 solutions
+9 queens: 352 solutions

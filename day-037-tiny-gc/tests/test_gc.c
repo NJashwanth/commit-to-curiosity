@@ -498,3 +498,35 @@ TEST(gen_nursery_shrinks_when_live_data_grows) {
     CHECK_EQ(gc_verify(msg, sizeof msg, NULL), 0);
     tg_teardown();
 }
+
+/* Keep every 50th pair of a long run of garbage pairs: plenty of memory is
+ * free afterwards, but only mark-sweep cannot find room for one big vector,
+ * because it never moves the survivors together. */
+TEST(marksweep_fragments_and_the_movers_do_not) {
+    for (int k = 0; k < NKINDS; k++) {
+        tg_setup(ALL_KINDS[k], 4 << 20);
+        Value keep = V_NIL;
+        gc_root(&keep);
+        for (int i = 0; i < 400000; i++) {   /* twice the heap, so it fills */
+            Value p = cons(MAKE_FIX(i), V_NIL);
+            if (i % 50 == 0) keep = cons(p, keep);
+        }
+        gc_collect(1);
+        size_t free_bytes = gc_cfg.heap_bytes - gc_heap_used();
+        size_t want = 20000;   /* words: 160 KB */
+        CHECK(free_bytes > 8 * want * 2);
+        gc_oom_handler = oom_jump;
+        volatile int hit = 0;
+        oom_msg[0] = 0;
+        if (setjmp(oom_jb) == 0) gc_alloc(T_VECTOR, want);
+        else hit = 1;
+        gc_oom_handler = NULL;
+        if (ALL_KINDS[k] == GC_MARKSWEEP) {
+            CHECK(hit);
+            CHECK_CONTAINS(oom_msg, "largest hole");
+        } else {
+            CHECK(!hit);
+        }
+        tg_teardown();
+    }
+}

@@ -159,9 +159,16 @@ void gc_poison(void *p, size_t bytes) {
 }
 
 _Noreturn void gc_out_of_memory(const char *what) {
-    char msg[160];
-    snprintf(msg, sizeof msg, "heap exhausted (%s, %zu KiB heap, %s)", what,
-             gc_cfg.heap_bytes / 1024, gc_kind_name(gc_cfg.kind));
+    char msg[240];
+    int n = snprintf(msg, sizeof msg, "heap exhausted (%s, %zu KiB heap, %s", what,
+                     gc_cfg.heap_bytes / 1024, gc_kind_name(gc_cfg.kind));
+    if (gc_cfg.kind == GC_MARKSWEEP) {
+        extern size_t ms_largest_free;
+        n += snprintf(msg + n, sizeof msg - (size_t)n,
+                      ": %zu KiB free but the largest hole is %zu KiB",
+                      (coll->capacity() - coll->used()) / 1024, ms_largest_free / 1024);
+    }
+    snprintf(msg + n, sizeof msg - (size_t)n, ")");
     if (gc_oom_handler) gc_oom_handler(msg);
     fprintf(stderr, "%s\n", msg);
     exit(3);
