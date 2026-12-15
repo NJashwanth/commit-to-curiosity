@@ -16,9 +16,6 @@ static const Collector *coll;
 static unsigned stress_count;
 static unsigned stress_collections;
 
-/* WEAK-STUBS */
-extern const Collector gen_collector __attribute__((weak));
-
 static Value **roots;
 static size_t nroots, cap_roots;
 typedef struct { Value **array; size_t *count; } RootArray;
@@ -71,10 +68,6 @@ void gc_init(const GcConfig *cfg) {
         &marksweep_collector, &copy_collector, &compact_collector, &gen_collector,
     };
     coll = all[gc_cfg.kind];
-    if (!coll) {
-        fprintf(stderr, "collector %s is not built yet\n", gc_kind_name(gc_cfg.kind));
-        exit(2);
-    }
     gc_young_lo = gc_young_hi = NULL;
     coll->init();
 }
@@ -215,6 +208,9 @@ Value gc_alloc(int type, size_t n) {
     for (size_t i = 1; i < words; i++) p[i] = fill;
     gc_stats.objects_allocated++;
     gc_stats.bytes_allocated += words * 8;
+    /* Gen puts big objects straight into the old generation. Remember them
+     * so that the caller can fill them without the barrier. */
+    if (gc_young_hi && has_pointers(type) && !gc_is_young((Value)p)) gc_remember_hook((Value)p);
     return (Value)p;
 }
 

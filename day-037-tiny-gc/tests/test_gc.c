@@ -182,7 +182,7 @@ TEST(gc_out_of_memory_calls_handler) {
         gc_oom_handler = NULL;
         CHECK(hit);
         CHECK_CONTAINS(oom_msg, "heap exhausted");
-        CHECK(gc_heap_used() <= gc_capacity());
+        CHECK(gc_heap_used() <= gc_cfg.heap_bytes);
         tg_teardown();
     }
 }
@@ -370,6 +370,130 @@ TEST(compact_handles_objects_across_bitmap_blocks) {
         if (i % 150) CHECK_EQ(VREF(v, i % 150 - 1), MAKE_FIX(i));
     }
     CHECK_EQ(i, -3);
+    char msg[256];
+    CHECK_EQ(gc_verify(msg, sizeof msg, NULL), 0);
+    tg_teardown();
+}
+
+/* ---- generational specifics ---- */
+
+static void gen_setup(size_t heap, size_t nursery, int bug) {
+    GcConfig cfg = {.kind = GC_GEN, .heap_bytes = heap, .nursery_bytes = nursery, .poison = 1,
+                    .bug = bug};
+    tg_setup_cfg(&cfg);
+}
+
+TEST(gen_minor_collections_promote_survivors) {
+    gen_setup(4 << 20, 256 << 10, BUG_NONE);
+    Value keep = V_NIL;
+    gc_root(&keep);
+    CHECK(gc_is_young(cons(V_NIL, V_NIL)));
+    for (int i = 0; i < 300000; i++) {
+        Value p = cons(MAKE_FIX(i), V_NIL);
+        if (i % 1000 == 0) keep = cons(p, keep);
+    }
+    CHECK(gc_stats.minor >= 25);
+    CHECK_EQ(gc_stats.major, 0);
+    /* Only the kept pairs were promoted: about 1 in 1000 allocations. */
+    CHECK(gc_stats.bytes_promoted < 30 * 1024);
+    int n = 0;
+    for (Value p = keep; p != V_NIL; p = CDR(p), n++)
+        CHECK_EQ(CAR(CAR(p)), MAKE_FIX(299000 - 1000 * n));
+    CHECK_EQ(n, 300);
+    tg_teardown();
+}
+
+TEST(gen_write_barrier_remembers_old_to_young) {
+    gen_setup(4 << 20, 64 << 10, BUG_NONE);
+    Value old = make_vector(4, V_NIL);
+    gc_root(&old);
+    gc_collect(0);                                /* promote it */
+    CHECK(!gc_is_young(old));
+    Value young = cons(MAKE_FIX(42), V_NIL);
+    CHECK(gc_is_young(young));
+    uint64_t before = gc_stats.barrier_remembered;
+    gc_write(old, 1, young);
+    gc_write(old, 2, young);                      /* already remembered */
+    gc_write(old, 3, MAKE_FIX(1));                /* not a pointer */
+    CHECK_EQ(gc_stats.barrier_remembered, before + 1);
+    CHECK(HDR(old) & F_REMEMBERED);
+    char msg[256];
+    CHECK_EQ(gc_verify(msg, sizeof msg, NULL), 0);
+    for (int i = 0; i < 50000; i++) cons(V_NIL, V_NIL);   /* several minors */
+    CHECK_EQ(CAR(VREF(old, 0)), MAKE_FIX(42));
+    CHECK(VREF(old, 0) == VREF(old, 1));
+    CHECK(!(HDR(old) & F_REMEMBERED));
+    CHECK_EQ(gc_verify(msg, sizeof msg, NULL), 0);
+    tg_teardown();
+}
+
+TEST(gen_bug_no_barrier_is_caught) {
+    gen_setup(4 << 20, 64 << 10, BUG_NO_BARRIER);
+    Value old = make_vector(1, V_NIL);
+    gc_root(&old);
+    gc_collect(0);
+    Value young = cons(MAKE_FIX(42), V_NIL);
+    gc_write(old, 1, young);
+    char msg[256];
+    CHECK(gc_verify(msg, sizeof msg, NULL) > 0);
+    CHECK_CONTAINS(msg, "not remembered");
+    gc_collect(0);
+    /* The pair was not copied: the old vector now points at poison. */
+    CHECK(gc_verify(msg, sizeof msg, NULL) > 0);
+    CHECK(*(uint64_t *)VREF(old, 0) == 0xdeadbeefdeadbeefull);
+    VREF(old, 0) = V_NIL;
+    tg_teardown();
+}
+
+TEST(gen_big_objects_are_allocated_old) {
+    gen_setup(4 << 20, 64 << 10, BUG_NONE);
+    Value fill = cons(MAKE_FIX(5), V_NIL);
+    GC_PUSH(&fill);
+    Value big = make_vector(5000, fill);          /* 40 KB, a quarter of the nursery is 16 KB */
+    GC_POP(1);
+    gc_root(&big);
+    CHECK(!gc_is_young(big));
+    CHECK(HDR(big) & F_REMEMBERED);               /* filled with a young pair */
+    char msg[256];
+    CHECK_EQ(gc_verify(msg, sizeof msg, NULL), 0);
+    gc_collect(0);
+    CHECK_EQ(CAR(VREF(big, 4999)), MAKE_FIX(5));
+    CHECK(!gc_is_young(VREF(big, 0)));
+    tg_teardown();
+}
+
+TEST(gen_major_compacts_both_generations) {
+    gen_setup(2 << 20, 128 << 10, BUG_NONE);
+    Value keep = V_NIL;
+    gc_root(&keep);
+    for (int round = 0; round < 20; round++) {
+        Value lst = tg_range_list(2000);            /* 48 KB, promoted then dropped */
+        GC_PUSH(&lst);
+        gc_collect(0);
+        if (round % 5 == 0) keep = cons(lst, keep);
+        GC_POP(1);
+    }
+    gc_collect(1);
+    CHECK(gc_stats.major >= 1);
+    CHECK_EQ(gc_heap_used(), (4 + 4 * 2000) * 24);
+    for (Value p = keep; p != V_NIL; p = CDR(p)) CHECK(list_ok(CAR(p), 2000));
+    CHECK(gc_capacity() == (2 << 20) - (128 << 10));
+    tg_teardown();
+}
+
+TEST(gen_nursery_shrinks_when_live_data_grows) {
+    gen_setup(1 << 20, 256 << 10, BUG_NONE);
+    Value lst = V_NIL;
+    gc_root(&lst);
+    /* 36,000 pairs is 864 KB: more than the 768 KB old generation. */
+    for (int i = 0; i < 36000; i++) lst = cons(MAKE_FIX(i), lst);
+    gc_collect(1);
+    CHECK((size_t)((uint8_t *)gc_young_hi - (uint8_t *)gc_young_lo) < (256 << 10));
+    CHECK(!gc_is_young(lst));
+    for (int i = 36000; i < 40000; i++) lst = cons(MAKE_FIX(i), lst);
+    int n = 0;
+    for (Value p = lst; p != V_NIL; p = CDR(p), n++) CHECK_EQ(CAR(p), MAKE_FIX(39999 - n));
+    CHECK_EQ(n, 40000);
     char msg[256];
     CHECK_EQ(gc_verify(msg, sizeof msg, NULL), 0);
     tg_teardown();
