@@ -312,10 +312,10 @@ Value read_datum(const char *t, size_t *pos) {
     for (size_t k = i; k < len; k++)
         if (!isdigit((unsigned char)tok[k])) numeric = 0;
     if (numeric) {
-        int64_t n = 0;
+        int64_t n = 0, limit = tok[0] == '-' ? FIX_MAX + 1 : FIX_MAX;
         for (size_t k = i; k < len; k++) {
             if (__builtin_mul_overflow(n, 10, &n) || __builtin_add_overflow(n, tok[k] - '0', &n) ||
-                n > FIX_MAX)
+                n > limit)
                 rt_error("read: integer too large: %.*s", (int)len, tok);
         }
         return MAKE_FIX(tok[0] == '-' ? -n : n);
