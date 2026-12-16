@@ -1,0 +1,28 @@
+"""24 short opening lines in SAN; each match plays every line with both colors."""
+
+OPENINGS = [
+    "e4 e5 Nf3 Nc6 Bb5 a6",
+    "e4 e5 Nf3 Nc6 Bc4 Bc5",
+    "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6",
+    "e4 c5 Nc3 Nc6 g3",
+    "e4 e6 d4 d5 Nc3 Nf6",
+    "e4 c6 d4 d5 e5 Bf5",
+    "e4 d5 exd5 Qxd5 Nc3 Qa5",
+    "e4 Nf6 e5 Nd5 d4 d6",
+    "e4 d6 d4 Nf6 Nc3 g6",
+    "d4 d5 c4 e6 Nc3 Nf6",
+    "d4 d5 c4 c6 Nf3 Nf6",
+    "d4 d5 c4 dxc4 Nf3 Nf6",
+    "d4 Nf6 c4 g6 Nc3 Bg7 e4 d6",
+    "d4 Nf6 c4 e6 Nc3 Bb4",
+    "d4 Nf6 c4 e6 Nf3 b6",
+    "d4 Nf6 c4 c5 d5 b5",
+    "d4 f5 g3 Nf6 Bg2 g6",
+    "c4 e5 Nc3 Nf6 Nf3 Nc6",
+    "c4 c5 Nc3 Nc6 g3 g6",
+    "Nf3 d5 g3 Nf6 Bg2 c6",
+    "e4 e5 Nf3 d6 d4 Nf6",
+    "e4 e5 f4 exf4 Nf3 g5",
+    "e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6",
+    "d4 d5 Bf4 Nf6 e3 c5",
+]
