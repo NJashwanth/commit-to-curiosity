@@ -1,0 +1,5 @@
+target/
+*.profraw
+lcov.info
+__pycache__/
+bench/games/

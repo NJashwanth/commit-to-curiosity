@@ -1,0 +1,24 @@
+[package]
+name = "tiny_chess"
+version = "0.1.0"
+edition = "2024"
+description = "A chess engine from scratch: magic bitboards, perft-exact move generation, alpha-beta search and UCI"
+license = "MIT"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "tchess"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.test]
+opt-level = 2
