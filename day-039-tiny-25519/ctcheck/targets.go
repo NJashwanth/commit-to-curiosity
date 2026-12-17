@@ -9,6 +9,11 @@ import (
 	"tiny25519/x25519"
 )
 
+type signIn struct {
+	k ed25519.PrivateKey
+	m []byte
+}
+
 func randBytes(r *rand.Rand, n int) []byte {
 	b := make([]byte, n)
 	for i := range b {
@@ -35,7 +40,6 @@ func Targets() []Target {
 	g := edwards.Generator()
 	var zero scalar.Scalar
 	fixedSeed := make([]byte, 32)
-	msg := []byte("timing")
 	fixedPriv := ed25519.NewKeyFromSeed(fixedSeed)
 
 	return []Target{
@@ -95,14 +99,17 @@ func Targets() []Target {
 			},
 		},
 		{
+			// Messages are random in both classes, so the nonce changes on
+			// every call and only the key is fixed.
 			Name: "Ed25519 sign: fixed key vs random keys",
 			Prepare: func(c int, r *rand.Rand) any {
-				if c == 0 {
-					return fixedPriv
+				k := fixedPriv
+				if c == 1 {
+					k = ed25519.NewKeyFromSeed(randBytes(r, 32))
 				}
-				return ed25519.NewKeyFromSeed(randBytes(r, 32))
+				return &signIn{k, randBytes(r, 32)}
 			},
-			Run: func(x any) { ed25519.Sign(x.(ed25519.PrivateKey), msg) },
+			Run: func(x any) { in := x.(*signIn); ed25519.Sign(in.k, in.m) },
 		},
 	}
 }

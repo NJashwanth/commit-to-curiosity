@@ -74,7 +74,7 @@ func cmdBench(args []string, out io.Writer) error {
 		ours, std func()
 	}{
 		{"SHA-512, 1 KiB", func() { sha512.Sum512(kb) }, func() { stdsha.Sum512(kb) }},
-		{"X25519 public key", func() { x25519.PublicKey(&k) }, func() { ek.PublicKey() }},
+		{"X25519 public key", func() { x25519.PublicKey(&k) }, func() { p, _ := curve.NewPrivateKey(k[:]); p.PublicKey() }},
 		{"X25519 shared secret", func() { x25519.X25519(k[:], u[:]) }, func() { ek.ECDH(epub) }},
 		{"Ed25519 key from seed", func() { ed25519.NewKeyFromSeed(seed) }, func() { stded.NewKeyFromSeed(seed) }},
 		{"Ed25519 sign", func() { ed25519.Sign(priv, msg) }, func() { stded.Sign(spriv, msg) }},
@@ -92,7 +92,7 @@ func cmdBench(args []string, out io.Writer) error {
 	fmt.Fprintf(out, "\nX25519 public key with the ladder on u = 9: %s (the Edwards table path is above)\n", fmtNs(lad))
 
 	// Batch verification: cost per signature.
-	fmt.Fprintln(out, "\n| batch size | per signature | vs single verify |")
+	fmt.Fprintln(out, "\n| batch size | per signature | speedup over single verify |")
 	fmt.Fprintln(out, "|---:|---:|---:|")
 	single := nsPerOp(func() { ed25519.VerifyWithOptions(priv.Public(), msg, sig, ed25519.ZIP215) }, minTime)
 	r := rand.New(rand.NewPCG(1, 2))
@@ -110,7 +110,7 @@ func cmdBench(args []string, out io.Writer) error {
 			sigs[i] = ed25519.Sign(p, msgs[i])
 		}
 		t := nsPerOp(func() { ed25519.VerifyBatch(pubs, msgs, sigs, ed25519.ZIP215, nil) }, minTime) / float64(n)
-		fmt.Fprintf(out, "| %d | %s | %.2fx faster |\n", n, fmtNs(t), single/t)
+		fmt.Fprintf(out, "| %d | %s | %.2fx |\n", n, fmtNs(t), single/t)
 	}
 	return nil
 }
