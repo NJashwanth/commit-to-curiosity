@@ -48,11 +48,14 @@ func VerifyBatch(pubs []PublicKey, msgs, sigs [][]byte, o Options, rnd io.Reader
 		zS.Mul(&z, &p.S)
 		bCoef.Add(&bCoef, &zS)
 		zk.Mul(&z, &p.k)
-		var nz, nzk scalar.Scalar
-		nz.Negate(&z)
-		nzk.Negate(&zk)
-		scalars = append(scalars, nz, nzk)
-		points = append(points, p.R, p.A)
+		// -z R and -(z k) A, written as z(-R) and (z k)(-A) so small-order
+		// components are scaled by the true integers, as in single
+		// verification.
+		var negR, negA edwards.Point
+		negR.Negate(&p.R)
+		negA.Negate(&p.A)
+		scalars = append(scalars, z, zk)
+		points = append(points, negR, negA)
 	}
 	scalars = append(scalars, bCoef)
 	points = append(points, edwards.Generator())

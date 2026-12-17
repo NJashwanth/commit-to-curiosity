@@ -11,8 +11,12 @@ import (
 
 // A slow, independent affine reference in math/big.
 var (
-	bp    = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 255), big.NewInt(19))
-	bd    = func() *big.Int { x := big.NewInt(-121665); x.Mul(x, new(big.Int).ModInverse(big.NewInt(121666), bp)); return x.Mod(x, bp) }()
+	bp = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 255), big.NewInt(19))
+	bd = func() *big.Int {
+		x := big.NewInt(-121665)
+		x.Mul(x, new(big.Int).ModInverse(big.NewInt(121666), bp))
+		return x.Mod(x, bp)
+	}()
 	bL, _ = new(big.Int).SetString("7237005577332262213973186563042994240857116359379907606001950938285454250989", 10)
 )
 

@@ -198,11 +198,13 @@ func VerifyWithOptions(pub PublicKey, msg, sig []byte, o Options) error {
 	if err != nil {
 		return err
 	}
-	// Rcheck = SB - kA.
-	var negK scalar.Scalar
-	negK.Negate(&p.k)
-	var check edwards.Point
-	check.VarTimeDoubleScalarBaseMult(&negK, &p.A, &p.S)
+	// Rcheck = SB - kA, computed as k(-A) + SB. Computing (L - k)A instead
+	// looks the same but is not: when A has a small-order component, L*A
+	// is not the identity, and the result differs from every other
+	// implementation (see cases).
+	var negA, check edwards.Point
+	negA.Negate(&p.A)
+	check.VarTimeDoubleScalarBaseMult(&p.k, &negA, &p.S)
 
 	if o.CompareREncoding {
 		enc := check.Bytes()
