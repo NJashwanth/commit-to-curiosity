@@ -115,3 +115,7 @@ day-031-tiny-wasm/fuzz-out/
 *.gcda
 *.gcno
 *.gcov
+
+# --- day-039 tiny-25519: coverage profile and built binary ---
+day-039-tiny-25519/coverage.out
+day-039-tiny-25519/t25519
