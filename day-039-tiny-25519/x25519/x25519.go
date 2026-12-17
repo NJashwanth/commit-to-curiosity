@@ -6,7 +6,9 @@ import (
 	"crypto/subtle"
 	"errors"
 
+	"tiny25519/edwards"
 	"tiny25519/field"
+	"tiny25519/scalar"
 )
 
 // Basepoint is the u-coordinate 9 of the Curve25519 generator.
@@ -109,10 +111,24 @@ func PublicKey(private *[32]byte) [32]byte {
 	return baseMult(private)
 }
 
-// baseMult is replaced by the faster Edwards fixed-base path once that
-// exists; the ladder on u = 9 is always correct.
-var baseMult = func(k *[32]byte) [32]byte {
-	return ScalarMult(k, &Basepoint)
+// baseMult computes k*B on edwards25519 with the constant-time fixed-base
+// table and maps the result to Montgomery form, u = (1 + y) / (1 - y).
+// The generator B corresponds to u = 9, and B has prime order L, so the
+// clamped scalar can be reduced mod L first. It is about 3x faster than
+// running the ladder on u = 9 and gives the same answer.
+func baseMult(k *[32]byte) [32]byte {
+	c := *k
+	Clamp(&c)
+	var s scalar.Scalar
+	s.SetBytesModOrder(c[:])
+	var p edwards.Point
+	p.ScalarBaseMult(&s)
+	return p.MontgomeryU()
+}
+
+// PublicKeyLadder is PublicKey computed with the ladder on u = 9.
+func PublicKeyLadder(private *[32]byte) [32]byte {
+	return ScalarMult(private, &Basepoint)
 }
 
 // LeakyLadder is a deliberately broken ladder for the timing experiment: it

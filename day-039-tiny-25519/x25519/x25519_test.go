@@ -100,7 +100,8 @@ func TestAgainstCryptoECDH(t *testing.T) {
 		}
 		pubWant := priv.PublicKey().Bytes()
 		pubGot := PublicKey(&k)
-		if !bytes.Equal(pubWant, pubGot[:]) {
+		pubLadder := PublicKeyLadder(&k)
+		if !bytes.Equal(pubWant, pubGot[:]) || pubLadder != pubGot {
 			t.Fatalf("public key mismatch for %x", k)
 		}
 		peer, err := curve.NewPublicKey(u[:])
@@ -162,6 +163,22 @@ func BenchmarkScalarMult(b *testing.B) {
 	k[5] = 77
 	for i := 0; i < b.N; i++ {
 		u = ScalarMult(&k, &u)
+	}
+}
+
+func BenchmarkPublicKeyEdwards(b *testing.B) {
+	k := Basepoint
+	k[5] = 77
+	for i := 0; i < b.N; i++ {
+		k = PublicKey(&k)
+	}
+}
+
+func BenchmarkPublicKeyLadder(b *testing.B) {
+	k := Basepoint
+	k[5] = 77
+	for i := 0; i < b.N; i++ {
+		k = PublicKeyLadder(&k)
 	}
 }
 
