@@ -10,3 +10,6 @@ pub mod lcs;
 pub mod myers;
 pub mod patience;
 pub mod histogram;
+pub mod compact;
+pub mod diff;
+pub mod unified;

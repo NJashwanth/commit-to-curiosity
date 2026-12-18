@@ -86,7 +86,7 @@ pub struct Classified {
 
 pub fn classify(a: &[&[u8]], b: &[&[u8]], ws: Whitespace) -> Classified {
     let mut map: HashMap<Vec<u8>, u32> = HashMap::new();
-    let mut id = |line: &[u8], map: &mut HashMap<Vec<u8>, u32>| -> u32 {
+    let id = |line: &[u8], map: &mut HashMap<Vec<u8>, u32>| -> u32 {
         let key = normalize(line, ws);
         let next = map.len() as u32;
         *map.entry(key).or_insert(next)
