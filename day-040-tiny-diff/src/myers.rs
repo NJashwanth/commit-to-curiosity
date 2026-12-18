@@ -36,13 +36,21 @@ pub struct Stats {
     pub heuristic_splits: usize,
 }
 
-/// Marks changed lines of `a` and `b`. Class numbers are compared for
-/// equality only.
+/// Marks changed lines of `a` and `b` the way git does. Class numbers are
+/// compared for equality only. `minimal` is git's `--minimal`: it turns off
+/// the search's cut-off heuristics but, as in git, not the discarding of
+/// lines with many matches, so it is not always minimal.
 pub fn diff(a: &[u32], b: &[u32], minimal: bool) -> (Vec<bool>, Vec<bool>) {
-    diff_stats(a, b, minimal).0
+    diff_stats(a, b, minimal, true).0
 }
 
-pub fn diff_stats(a: &[u32], b: &[u32], minimal: bool) -> ((Vec<bool>, Vec<bool>), Stats) {
+/// A truly minimal diff: no heuristics and no discarding of lines that have
+/// matches, so the script always reaches the LCS bound.
+pub fn diff_exact(a: &[u32], b: &[u32]) -> (Vec<bool>, Vec<bool>) {
+    diff_stats(a, b, true, false).0
+}
+
+pub fn diff_stats(a: &[u32], b: &[u32], minimal: bool, discard_multi: bool) -> ((Vec<bool>, Vec<bool>), Stats) {
     let n = a.len() as i64;
     let m = b.len() as i64;
     let mut stats = Stats::default();
@@ -82,7 +90,7 @@ pub fn diff_stats(a: &[u32], b: &[u32], minimal: bool) -> ((Vec<bool>, Vec<bool>
             let nm = other[side[k as usize] as usize];
             dis[k as usize] = if nm == 0 {
                 0
-            } else if nm >= mlim && !minimal {
+            } else if nm >= mlim && discard_multi {
                 2
             } else {
                 1
@@ -491,7 +499,7 @@ mod tests {
         assert_eq!(diff(&[1, 2], &[], false).0, vec![true, true]);
         assert_eq!(diff(&[], &[1], false).1, vec![true]);
         assert_eq!(diff(&[1, 2, 3], &[1, 2, 3], false).0, vec![false; 3]);
-        let (ca, cb) = diff(&[0, 1, 2, 0, 1, 1, 0], &[2, 1, 0, 1, 0, 2], true);
+        let (ca, cb) = diff_exact(&[0, 1, 2, 0, 1, 1, 0], &[2, 1, 0, 1, 0, 2]);
         assert_eq!(lcs::cost(&ca, &cb), 5);
     }
 
@@ -502,9 +510,12 @@ mod tests {
             let alpha = [2, 3, 5, 20][round % 4];
             let (a, b) = random_pair(&mut seed, alpha, 60);
             let best = lcs::min_edit_cost(&a, &b);
-            let (ca, cb) = diff(&a, &b, true);
+            let (ca, cb) = diff_exact(&a, &b);
             assert!(lcs::is_valid(&a, &b, &ca, &cb), "{a:?} {b:?}");
             assert_eq!(lcs::cost(&ca, &cb), best, "{a:?} {b:?}");
+            let (ga, gb) = diff(&a, &b, true);
+            assert!(lcs::is_valid(&a, &b, &ga, &gb));
+            assert!(lcs::cost(&ga, &gb) >= best);
             let (ga, gb) = greedy(&a, &b);
             assert!(lcs::is_valid(&a, &b, &ga, &gb), "greedy {a:?} {b:?}");
             assert_eq!(lcs::cost(&ga, &gb), best);
@@ -520,10 +531,10 @@ mod tests {
         let mut seed = 99;
         let a: Vec<u32> = (0..6000).map(|_| (rng(&mut seed) % 50) as u32).collect();
         let b: Vec<u32> = (0..6000).map(|_| (rng(&mut seed) % 50) as u32).collect();
-        let ((ca, cb), st) = diff_stats(&a, &b, false);
+        let ((ca, cb), st) = diff_stats(&a, &b, false, true);
         assert!(lcs::is_valid(&a, &b, &ca, &cb));
         assert!(st.heuristic_splits > 0, "{st:?}");
-        let ((ma, mb), st2) = diff_stats(&a, &b, true);
+        let ((ma, mb), st2) = diff_stats(&a, &b, true, false);
         assert!(lcs::is_valid(&a, &b, &ma, &mb));
         assert_eq!(st2.heuristic_splits, 0);
         assert!(lcs::cost(&ma, &mb) <= lcs::cost(&ca, &cb));
@@ -546,7 +557,7 @@ mod tests {
                 b.push(block * 100 + i);
             }
         }
-        let ((ca, cb), st) = diff_stats(&a, &b, false);
+        let ((ca, cb), st) = diff_stats(&a, &b, false, true);
         assert!(lcs::is_valid(&a, &b, &ca, &cb));
         assert!(st.heuristic_splits > 0, "{st:?}");
         let best = lcs::min_edit_cost(&a, &b);
@@ -559,7 +570,7 @@ mod tests {
     fn discards_lines_with_no_match() {
         let a = [1, 2, 3, 4, 5];
         let b = [1, 9, 3, 8, 5];
-        let ((ca, cb), st) = diff_stats(&a, &b, false);
+        let ((ca, cb), st) = diff_stats(&a, &b, false, true);
         assert_eq!(ca, vec![false, true, false, true, false]);
         assert_eq!(cb, vec![false, true, false, true, false]);
         assert_eq!(st.discarded, 4);

@@ -8,3 +8,5 @@
 pub mod lines;
 pub mod lcs;
 pub mod myers;
+pub mod patience;
+pub mod histogram;
