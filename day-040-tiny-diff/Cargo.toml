@@ -1,0 +1,24 @@
+[package]
+name = "tiny-diff"
+version = "0.1.0"
+edition = "2024"
+description = "Line diff from scratch: Myers, patience and histogram diff the way git's xdiff does them, unified output, patch and three-way merge"
+license = "MIT"
+
+[lib]
+name = "tiny_diff"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tdiff"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[profile.test]
+opt-level = 2
