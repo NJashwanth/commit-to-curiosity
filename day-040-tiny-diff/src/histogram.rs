@@ -25,8 +25,9 @@ pub fn hashlong(v: u64, bits: u32) -> usize {
     (v.wrapping_mul(GR_PRIME) >> (64 - bits)) as usize
 }
 
-/// The bucket of a line. git hashes the line's content here; class numbers
-/// fed straight to XDL_HASHLONG would all land in bucket 0 (a small number
+/// The bucket of a line. git's table spreads lines out (it does not give up
+/// on files with many distinct lines); class numbers fed straight to
+/// XDL_HASHLONG would all land in bucket 0 (a small number
 /// times a 32-bit prime never reaches the top bits of 64), and once 64
 /// distinct lines share a bucket the search gives up and falls back to
 /// Myers. Which bucket a line lands in never changes the answer, only that

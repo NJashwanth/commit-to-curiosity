@@ -1,0 +1,129 @@
+
+== 1. Two functions swap places: Myers pairs up braces, patience keeps functions whole
+
+--- myers
+@@ -1,17 +1,17 @@
+ #include <stdio.h>
+ 
+-int square(int x)
++int cube(int x)
+ {
+-    return x * x;
++    return x * x * x;
+ }
+ 
+-int cube(int x)
++int square(int x)
+ {
+-    return x * x * x;
++    return x * x;
+ }
+ 
+ int main(void)
+ {
+-    printf("%d\n", square(3));
++    printf("%d %d\n", square(3), cube(2));
+     return 0;
+ }
+--- patience
+@@ -1,17 +1,17 @@
+ #include <stdio.h>
+ 
+-int square(int x)
+-{
+-    return x * x;
+-}
+-
+ int cube(int x)
+ {
+     return x * x * x;
+ }
+ 
++int square(int x)
++{
++    return x * x;
++}
++
+ int main(void)
+ {
+-    printf("%d\n", square(3));
++    printf("%d %d\n", square(3), cube(2));
+     return 0;
+ }
+
+== 2. A block added above a look-alike: the same edit slid two ways
+
+--- plain sliding (git before 2.14)
+@@ -1,6 +1,10 @@
+ void f(void)
+ {
+     if (b) {
++        two();
++    }
++
++    if (b) {
+         one();
+     }
+ 
+--- indent heuristic (git's default)
+@@ -1,5 +1,9 @@
+ void f(void)
+ {
++    if (b) {
++        two();
++    }
++
+     if (b) {
+         one();
+     }
+
+== 3. Same answer as git, every algorithm (hunks compared byte for byte)
+
+myers: identical to git 2.43.0
+minimal: identical to git 2.43.0
+patience: identical to git 2.43.0
+histogram: identical to git 2.43.0
+
+== 4. Patch: write it, move the file under it, apply with an offset
+
+Hunk #1 succeeded at 3 (offset 2 lines, fuzz 0).
+result equals new.c below the two added lines
+
+== 5. Three-way merge: a clean one, then a conflict in diff3 style
+
+a
+B
+c
+d
+E
+(exit 0)
+a
+<<<<<<< ours
+B
+||||||| base
+b
+=======
+bee
+>>>>>>> theirs
+c
+d
+e
+(exit 1 = conflicts)
+
+== 6. Real code: Django 5.0 against 5.1
+
+trees Django-5.0 -> Django-5.1: 914 changed files, 1047171 lines
+trees myers    : 914/914 identical
+trees minimal  : 914/914 identical
+trees patience : 914/914 identical
+trees histogram: 914/914 identical
+wall time incl. process start: git 77.0 s, tdiff 5.8 s
+
+tests/gis_tests/test_geoip2.py: lines changed by each algorithm (git --minimal = tdiff minimal)
+6635 + 9593 bytes, 427 lines
+algorithm    deleted  inserted   hunks    best ms
+myers            149       208       2       0.07
+minimal          149       208       2       0.06
+patience         139       198       2       0.09
+histogram        140       199       2       0.09
+exact            139       198       2       0.06
