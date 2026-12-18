@@ -13,3 +13,5 @@ pub mod histogram;
 pub mod compact;
 pub mod diff;
 pub mod unified;
+pub mod patch;
+pub mod merge;

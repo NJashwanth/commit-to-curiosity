@@ -3,6 +3,8 @@
 use std::process::ExitCode;
 use tiny_diff::diff::{Algorithm, Options, diff};
 use tiny_diff::lines::Whitespace;
+use tiny_diff::merge::{self, Level, MergeOptions, Style};
+use tiny_diff::patch::{self, ApplyOptions};
 use tiny_diff::unified;
 
 const USAGE: &str = "usage:
@@ -14,7 +16,12 @@ const USAGE: &str = "usage:
       --no-indent-heuristic     plain sliding, as git before 2.14
       --hunks                   print only the hunks, from the first @@
       --stat                    one line of counts
-      --color                   red and green";
+      --color                   red and green
+  tdiff apply [-R] [--fuzz=<n>] <file> <patch>
+      apply a unified diff, print the result; offsets and fuzz go to stderr
+  tdiff merge [--diff3] [--level=minimal|eager|zealous|alnum] [--algorithm=..]
+              [-L ours -L base -L theirs] <ours> <base> <theirs>
+      three-way merge like git merge-file -p; exit status is the conflict count";
 
 fn read(path: &str) -> Result<Vec<u8>, String> {
     if path == "-" {
@@ -112,6 +119,75 @@ fn cmd_diff(args: &[String]) -> Result<u8, String> {
     Ok(if df.changes.is_empty() { 0 } else { 1 })
 }
 
+fn cmd_apply(args: &[String]) -> Result<u8, String> {
+    let mut opts = ApplyOptions::default();
+    let mut files = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "-R" | "--reverse" => opts.reverse = true,
+            _ if a.starts_with("--fuzz=") => opts.fuzz = a[7..].parse().map_err(|_| "bad --fuzz")?,
+            _ if a.starts_with("-F") => opts.fuzz = a[2..].parse().map_err(|_| "bad -F")?,
+            _ if a.starts_with('-') && a != "-" => return Err(format!("unknown option {a}")),
+            _ => files.push(a.clone()),
+        }
+    }
+    if files.len() != 2 {
+        return Err("apply needs <file> <patch>".into());
+    }
+    let text = read(&files[0])?;
+    let hunks = patch::parse(&read(&files[1])?)?;
+    let (out, placements) = patch::apply(&text, &hunks, opts)?;
+    for (n, p) in placements.iter().enumerate() {
+        if p.offset != 0 || p.fuzz != 0 {
+            eprintln!("Hunk #{} succeeded at {} (offset {} lines, fuzz {}).", n + 1, p.line, p.offset, p.fuzz);
+        }
+    }
+    std::io::Write::write_all(&mut std::io::stdout(), &out).map_err(|e| e.to_string())?;
+    Ok(0)
+}
+
+fn cmd_merge(args: &[String]) -> Result<u8, String> {
+    let mut opts = MergeOptions::default();
+    let mut files = Vec::new();
+    let mut labels = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--diff3" => opts.style = Style::Diff3,
+            "-L" => {
+                i += 1;
+                labels.push(args.get(i).ok_or("-L needs a label")?.clone());
+            }
+            _ if a.starts_with("--level=") => {
+                opts.level = match &a[8..] {
+                    "minimal" => Level::Minimal,
+                    "eager" => Level::Eager,
+                    "zealous" => Level::Zealous,
+                    "alnum" => Level::ZealousAlnum,
+                    v => return Err(format!("unknown level {v}")),
+                }
+            }
+            _ if a.starts_with("--algorithm=") => {
+                opts.algorithm = Algorithm::parse(&a[12..]).ok_or("unknown algorithm")?;
+            }
+            _ if a.starts_with('-') => return Err(format!("unknown option {a}")),
+            _ => files.push(a.to_string()),
+        }
+        i += 1;
+    }
+    if files.len() != 3 {
+        return Err("merge needs <ours> <base> <theirs>".into());
+    }
+    opts.labels = [files[0].clone(), files[1].clone(), files[2].clone()];
+    for (k, l) in labels.into_iter().enumerate().take(3) {
+        opts.labels[k] = l;
+    }
+    let (out, n) = merge::merge(&read(&files[0])?, &read(&files[1])?, &read(&files[2])?, &opts);
+    std::io::Write::write_all(&mut std::io::stdout(), &out).map_err(|e| e.to_string())?;
+    Ok(n.min(127) as u8)
+}
+
 fn run(args: &[String]) -> Result<u8, String> {
     match args.first().map(|s| s.as_str()) {
         None | Some("-h") | Some("--help") | Some("help") => {
@@ -119,6 +195,8 @@ fn run(args: &[String]) -> Result<u8, String> {
             Ok(0)
         }
         Some("diff") => cmd_diff(&args[1..]),
+        Some("apply") => cmd_apply(&args[1..]),
+        Some("merge") => cmd_merge(&args[1..]),
         _ => cmd_diff(args),
     }
 }
