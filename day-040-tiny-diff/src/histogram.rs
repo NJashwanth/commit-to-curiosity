@@ -21,8 +21,21 @@ pub fn hashbits(size: usize) -> u32 {
 }
 
 /// XDL_HASHLONG on a 64-bit `unsigned long`.
-pub fn hashlong(v: u32, bits: u32) -> usize {
-    ((v as u64).wrapping_mul(GR_PRIME) >> (64 - bits)) as usize
+pub fn hashlong(v: u64, bits: u32) -> usize {
+    (v.wrapping_mul(GR_PRIME) >> (64 - bits)) as usize
+}
+
+/// The bucket of a line. git hashes the line's content here; class numbers
+/// fed straight to XDL_HASHLONG would all land in bucket 0 (a small number
+/// times a 32-bit prime never reaches the top bits of 64), and once 64
+/// distinct lines share a bucket the search gives up and falls back to
+/// Myers. Which bucket a line lands in never changes the answer, only that
+/// give-up, so spreading the class number first is enough.
+fn bucket(class: u32, bits: u32) -> usize {
+    let mut z = (class as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    hashlong(z ^ (z >> 31), bits)
 }
 
 pub fn diff(a: &[u32], b: &[u32], minimal: bool) -> (Vec<bool>, Vec<bool>) {
@@ -43,14 +56,17 @@ struct Region {
 struct Record {
     ptr: usize,
     cnt: usize,
+    next: usize,
 }
+
+const NONE: usize = usize::MAX;
 
 struct Index<'a> {
     a: &'a [u32],
     b: &'a [u32],
     bits: u32,
-    /// chains of record ids per bucket, newest last (xdiff prepends)
-    table: Vec<Vec<usize>>,
+    /// head of each bucket's chain of records, newest first as xdiff keeps it
+    table: Vec<usize>,
     records: Vec<Record>,
     line_map: Vec<usize>,
     next_ptrs: Vec<usize>,
@@ -80,7 +96,7 @@ fn find_lcs(a: &[u32], b: &[u32], line1: usize, count1: usize, line2: usize, cou
         a,
         b,
         bits,
-        table: vec![Vec::new(); 1 << bits],
+        table: vec![NONE; 1 << bits],
         records: Vec::new(),
         line_map: vec![0; count1],
         next_ptrs: vec![0; count1],
@@ -92,13 +108,17 @@ fn find_lcs(a: &[u32], b: &[u32], line1: usize, count1: usize, line2: usize, cou
     // occurrence to the next
     let end1 = line1 + count1 - 1;
     for ptr in (line1..=end1).rev() {
-        let h = hashlong(a[ptr - 1], bits);
+        let h = bucket(a[ptr - 1], bits);
         let mut found = None;
-        for &r in ix.table[h].iter().rev() {
+        let mut chain_len = 0;
+        let mut r = ix.table[h];
+        while r != NONE {
             if a[ix.records[r].ptr - 1] == a[ptr - 1] {
                 found = Some(r);
                 break;
             }
+            r = ix.records[r].next;
+            chain_len += 1;
         }
         match found {
             Some(r) => {
@@ -108,14 +128,14 @@ fn find_lcs(a: &[u32], b: &[u32], line1: usize, count1: usize, line2: usize, cou
                 ix.line_map[ptr - line1] = r;
             }
             None => {
-                if ix.table[h].len() == MAX_CHAIN_LENGTH {
+                if chain_len == MAX_CHAIN_LENGTH {
                     // xdiff gives up here; so many distinct lines in one
                     // bucket cannot happen with a table this size
                     return Found::Fallback;
                 }
                 let r = ix.records.len();
-                ix.records.push(Record { ptr, cnt: 1 });
-                ix.table[h].push(r);
+                ix.records.push(Record { ptr, cnt: 1, next: ix.table[h] });
+                ix.table[h] = r;
                 ix.line_map[ptr - line1] = r;
             }
         }
@@ -134,9 +154,11 @@ fn find_lcs(a: &[u32], b: &[u32], line1: usize, count1: usize, line2: usize, cou
 fn try_lcs(ix: &mut Index, lcs: &mut Region, b_ptr: usize, line1: usize, end1: usize, line2: usize, end2: usize) -> usize {
     let (a, b) = (ix.a, ix.b);
     let mut b_next = b_ptr + 1;
-    let h = hashlong(b[b_ptr - 1], ix.bits);
-    let chain: Vec<usize> = ix.table[h].iter().rev().copied().collect();
-    for r in chain {
+    let h = bucket(b[b_ptr - 1], ix.bits);
+    let mut next = ix.table[h];
+    while next != NONE {
+        let r = next;
+        next = ix.records[r].next;
         let rec_cnt = ix.records[r].cnt;
         let rec_ptr = ix.records[r].ptr;
         if rec_cnt > ix.cnt {
@@ -257,6 +279,10 @@ mod tests {
         assert_eq!(hashbits(1024), 10);
         assert!(hashlong(12345, 10) < 1024);
         assert_eq!(hashlong(0, 7), 0);
+        // small class numbers all hash to bucket 0 without the spreading
+        assert!((1..1000).all(|v| hashlong(v, 10) == 0));
+        let used: std::collections::HashSet<usize> = (0..1000).map(|v| bucket(v, 10)).collect();
+        assert!(used.len() > 500);
     }
 
     #[test]

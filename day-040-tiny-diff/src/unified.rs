@@ -14,6 +14,24 @@ pub fn def_ff(line: &[u8]) -> Option<&[u8]> {
     while len > 0 && crate::lines::is_space(line[len - 1]) {
         len -= 1;
     }
+    // git then drops a UTF-8 character that the 80-byte cut left incomplete
+    // (after the whitespace trim, so a space before it stays).
+    let mut start = len;
+    while start > 0 && len - start < 3 && line[start - 1] & 0xC0 == 0x80 {
+        start -= 1;
+    }
+    if start > 0 {
+        let lead = line[start - 1];
+        let need = match lead {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 0,
+        };
+        if need > 0 && len - (start - 1) < need {
+            len = start - 1;
+        }
+    }
     Some(&line[..len])
 }
 
@@ -130,6 +148,20 @@ mod tests {
     fn show(a: &str, b: &str, ctx: usize) -> String {
         let d = diff(a.as_bytes(), b.as_bytes(), &Options::default());
         String::from_utf8(format(&d, ctx, true)).unwrap()
+    }
+
+    #[test]
+    fn function_names_cut_on_a_character_boundary() {
+        let line = |head: &str| format!("{head}tail\n").into_bytes();
+        let two = line(&format!("g{}\u{e9}", "y".repeat(78)));
+        assert_eq!(def_ff(&two).unwrap().len(), 79);
+        let three = line(&format!("g{}\u{20ac}", "y".repeat(77)));
+        assert_eq!(def_ff(&three).unwrap().len(), 78);
+        let spaced = line(&format!("f{} \u{e9}", "x".repeat(77)));
+        assert_eq!(def_ff(&spaced).unwrap(), format!("f{} ", "x".repeat(77)).as_bytes());
+        let whole = line(&format!("h{}\u{e9}", "y".repeat(77)));
+        assert_eq!(def_ff(&whole).unwrap().len(), 80);
+        assert_eq!(def_ff(b"  indented"), None);
     }
 
     #[test]

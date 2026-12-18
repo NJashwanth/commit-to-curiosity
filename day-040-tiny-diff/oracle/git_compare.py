@@ -4,6 +4,10 @@
   random  : generated pairs built to have many equal-cost choices
   history : every modified text file in a git repository's history
             (old blob against new blob)
+  trees   : every file that differs between two directory trees
+            (for example two releases of a project)
+  space   : random pairs whose lines differ only in spaces and tabs,
+            under -w, -b and --ignore-space-at-eol
 
 Only the hunks are compared (everything from the first "@@"), since the
 file headers name paths and blob ids.
@@ -157,9 +161,103 @@ def history_mode(args):
     return all(ok == n for n, ok in stats.values())
 
 
+def compare_pair(fa, fb, label, stats, timing, args, shown):
+    for alg in ALGS:
+        t0 = time.perf_counter()
+        g = git_hunks(fa, fb, alg)
+        t1 = time.perf_counter()
+        m = tdiff_hunks(fa, fb, alg)
+        t2 = time.perf_counter()
+        timing[0] += t1 - t0
+        timing[1] += t2 - t1
+        stats[alg][0] += 1
+        if g == m:
+            stats[alg][1] += 1
+        elif shown[0] < args.show:
+            shown[0] += 1
+            print(f"--- mismatch {label} {alg}")
+            print("git:\n" + g.decode(errors="replace")[:3000])
+            print("tdiff:\n" + m.decode(errors="replace")[:3000])
+
+
+def trees_mode(args):
+    old, new = args.old, args.new
+    stats = {alg: [0, 0] for alg in ALGS}
+    timing = [0.0, 0.0]
+    shown = [0]
+    files = lines = 0
+    for root, _, names in os.walk(old):
+        for name in sorted(names):
+            fa = os.path.join(root, name)
+            fb = os.path.join(new, os.path.relpath(fa, old))
+            if not os.path.isfile(fb) or os.path.islink(fa):
+                continue
+            a, b = open(fa, "rb").read(), open(fb, "rb").read()
+            if a == b or b"\0" in a[:8000] or b"\0" in b[:8000]:
+                continue
+            files += 1
+            lines += a.count(b"\n") + b.count(b"\n")
+            compare_pair(fa, fb, os.path.relpath(fa, old), stats, timing, args, shown)
+    print(f"trees {os.path.basename(old.rstrip('/'))} -> {os.path.basename(new.rstrip('/'))}: "
+          f"{files} changed files, {lines} lines")
+    for alg, (n, ok) in stats.items():
+        print(f"trees {alg:9s}: {ok}/{n} identical")
+    print(f"wall time incl. process start: git {timing[0]:.1f} s, tdiff {timing[1]:.1f} s")
+    return all(ok == n for n, ok in stats.values())
+
+
+SPACE_MODES = [["-w"], ["-b"], ["--ignore-space-at-eol"]]
+
+
+def respace(rng, line):
+    out = []
+    for ch in line:
+        if ch == " " and rng.random() < 0.3:
+            out.append(rng.choice(["", "  ", "\t", " \t"]))
+        else:
+            out.append(ch)
+    s = "".join(out)
+    if rng.random() < 0.2:
+        s += rng.choice([" ", "\t", "  "])
+    if rng.random() < 0.1:
+        s = rng.choice([" ", "\t"]) + s
+    return s
+
+
+def space_mode(args):
+    rng = random.Random(args.seed)
+    tmp = tempfile.mkdtemp()
+    fa, fb = os.path.join(tmp, "a"), os.path.join(tmp, "b")
+    stats = {(alg, m[0]): [0, 0] for alg in ALGS for m in SPACE_MODES}
+    shown = 0
+    for t in range(args.n):
+        a = random_text(rng, rng.randint(0, args.max_lines))
+        b = [respace(rng, l) for l in mutate(rng, a, rng.choice([0.0, 0.05, 0.2]))]
+        open(fa, "w").write(join(a, rng))
+        open(fb, "w").write(join(b, rng))
+        for alg in ALGS:
+            for mode in SPACE_MODES:
+                g = git_hunks(fa, fb, alg, True, mode)
+                m = tdiff_hunks(fa, fb, alg, True, mode)
+                stats[(alg, mode[0])][0] += 1
+                if g == m:
+                    stats[(alg, mode[0])][1] += 1
+                elif shown < args.show:
+                    shown += 1
+                    print(f"--- mismatch #{t} {alg} {mode[0]}")
+                    print(repr(open(fa).read()), "=====", repr(open(fb).read()), sep="\n")
+                    print("git:\n" + g.decode(errors="replace"))
+                    print("tdiff:\n" + m.decode(errors="replace"))
+    for (alg, mode), (n, ok) in stats.items():
+        print(f"space {alg:9s} {mode:22s}: {ok}/{n} identical")
+    return all(ok == n for n, ok in stats.values())
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["random", "history"])
+    p.add_argument("mode", choices=["random", "history", "trees", "space"])
+    p.add_argument("old", nargs="?")
+    p.add_argument("new", nargs="?")
     p.add_argument("--n", type=int, default=500)
     p.add_argument("--max-lines", type=int, default=40)
     p.add_argument("--seed", type=int, default=40)
@@ -167,7 +265,7 @@ def main():
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--show", type=int, default=2)
     a = p.parse_args()
-    ok = random_mode(a) if a.mode == "random" else history_mode(a)
+    ok = {"random": random_mode, "history": history_mode, "trees": trees_mode, "space": space_mode}[a.mode](a)
     sys.exit(0 if ok else 1)
 
 

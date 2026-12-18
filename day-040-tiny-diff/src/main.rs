@@ -21,7 +21,9 @@ const USAGE: &str = "usage:
       apply a unified diff, print the result; offsets and fuzz go to stderr
   tdiff merge [--diff3] [--level=minimal|eager|zealous|alnum] [--algorithm=..]
               [-L ours -L base -L theirs] <ours> <base> <theirs>
-      three-way merge like git merge-file -p; exit status is the conflict count";
+      three-way merge like git merge-file -p; exit status is the conflict count
+  tdiff bench [-w|-b] [--runs=<n>] <old> <new>
+      every algorithm in turn: lines changed, hunks and best time of n runs (5)";
 
 fn read(path: &str) -> Result<Vec<u8>, String> {
     if path == "-" {
@@ -188,6 +190,38 @@ fn cmd_merge(args: &[String]) -> Result<u8, String> {
     Ok(n.min(127) as u8)
 }
 
+fn cmd_bench(args: &[String]) -> Result<u8, String> {
+    let mut runs = 5usize;
+    let mut rest = Vec::new();
+    for a in args {
+        if let Some(v) = a.strip_prefix("--runs=") {
+            runs = v.parse().map_err(|_| "bad --runs")?;
+        } else {
+            rest.push(a.clone());
+        }
+    }
+    let d = parse_diff_args(&rest)?;
+    let a = read(&d.files[0])?;
+    let b = read(&d.files[1])?;
+    let lines = a.split(|&c| c == b'\n').count() + b.split(|&c| c == b'\n').count() - 2;
+    println!("{} + {} bytes, {} lines", a.len(), b.len(), lines);
+    println!("{:<10} {:>9} {:>9} {:>7} {:>10}", "algorithm", "deleted", "inserted", "hunks", "best ms");
+    for &alg in Algorithm::ALL.iter() {
+        let opts = Options { algorithm: alg, ..d.opts.clone() };
+        let mut best = f64::INFINITY;
+        let mut result = None;
+        for _ in 0..runs.max(1) {
+            let t = std::time::Instant::now();
+            let df = diff(&a, &b, &opts);
+            best = best.min(t.elapsed().as_secs_f64() * 1e3);
+            result = Some((df.deleted(), df.inserted(), unified::hunks(&df.changes, opts.context).len()));
+        }
+        let (del, ins, hunks) = result.unwrap();
+        println!("{:<10} {:>9} {:>9} {:>7} {:>10.2}", alg.name(), del, ins, hunks, best);
+    }
+    Ok(0)
+}
+
 fn run(args: &[String]) -> Result<u8, String> {
     match args.first().map(|s| s.as_str()) {
         None | Some("-h") | Some("--help") | Some("help") => {
@@ -197,6 +231,7 @@ fn run(args: &[String]) -> Result<u8, String> {
         Some("diff") => cmd_diff(&args[1..]),
         Some("apply") => cmd_apply(&args[1..]),
         Some("merge") => cmd_merge(&args[1..]),
+        Some("bench") => cmd_bench(&args[1..]),
         _ => cmd_diff(args),
     }
 }
