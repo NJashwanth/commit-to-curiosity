@@ -87,7 +87,7 @@ def test_separates_clusters(small_X):
     assert r.kl < r.history[5].kl + 1e-12
 
 
-@pytest.mark.parametrize("method", ["sparse-exact"])
+@pytest.mark.parametrize("method", ["sparse-exact", "bh"])
 def test_methods_agree_on_quality(small_X, method):
     X, y = small_X
     r = TSNE(method=method, perplexity=10, max_iter=350, init="random", random_state=3).fit(X)
