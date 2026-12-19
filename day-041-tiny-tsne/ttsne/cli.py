@@ -136,7 +136,7 @@ def cmd_sweep(args):
     if args.plot:
         from .plot import grid
 
-        grid(panels, args.plot, cols=min(3, len(panels)))
+        grid(panels, args.plot, cols=2 if len(panels) == 4 else min(3, len(panels)))
         print(f"wrote {args.plot}")
     return 0
 
@@ -231,13 +231,14 @@ def cmd_myths(args):
 
     rng = np.random.default_rng(args.seed)
     Xn = rng.standard_normal((500, 50))
-    r = TSNE(method="fft", perplexity=args.perplexity, max_iter=args.iters, random_state=args.seed).fit(Xn)
-    panels.append(("pure Gaussian noise", r.embedding, None))
-    print("pure noise: see the plot; the eye finds clumps that are not there")
+    for pp in (2.0, args.perplexity):
+        r = TSNE(method="fft", perplexity=pp, max_iter=args.iters, random_state=args.seed).fit(Xn)
+        panels.append((f"pure Gaussian noise, perplexity {pp:g}", r.embedding, None))
+    print("pure Gaussian noise at perplexity 2 and 30: see the plot")
     if args.plot:
         from .plot import grid
 
-        grid(panels, args.plot, cols=2, size=3.6)
+        grid(panels, args.plot, cols=3, size=3.6)
         print(f"wrote {args.plot}")
     return 0
 

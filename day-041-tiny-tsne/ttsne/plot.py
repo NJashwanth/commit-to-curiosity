@@ -80,6 +80,7 @@ def animate(frames, labels, path, fps=12):
         Yc = Y - Y.mean(axis=0)
         r = np.abs(Yc).max() or 1.0
         _scatter(ax, Yc / r, labels, size=4, title=f"iteration {it}" + ("  (early exaggeration)" if it <= 250 else ""))
+        ax.set_aspect("equal", adjustable="box")
         ax.set_xlim(-1.05, 1.05)
         ax.set_ylim(-1.05, 1.05)
 
