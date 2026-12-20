@@ -1,0 +1,98 @@
+
+== 1. plain floats against exact arithmetic on one orientation test ==
+$ tdel orient-grid --size 256
+256 x 256 points one ulp apart near (0.5, 0.5) against the line (12, 12)-(24, 24)
+exact: 256 on the line; naive: 11492 of 65536 signs wrong (17.5%)
+
+== 2. how often each stage of the predicates is needed ==
+$ tdel stages
+share of predicate calls settled after the float filter, 100000 points
+kind            algo      orient         B         C     exact    incircle         B         C     exact
+uniform          inc      709416   0.0000%   0.0000%   0.0000%      899155   0.0000%   0.0000%   0.0000%
+uniform           dc     3819753   0.0000%   0.0000%   0.0000%     2936560   0.7825%   0.0000%   0.0000%
+grid             inc      613755   1.4791%   0.0000%   0.0000%      724435  22.4238%   0.0000%   0.0000%
+grid              dc     1916946   0.0001%   0.0000%   0.0000%     1101559   9.2682%   0.0000%   0.0000%
+grid-rot         inc      679291   2.4986%   0.0197%   0.0003%      877003   6.3360%   0.0179%   0.0000%
+grid-rot          dc     3787863   0.4389%   0.0948%   0.0002%     2932754   2.1056%   0.0018%   0.0000%
+circle           inc      994427   0.0000%   0.0000%   0.0000%      398554  10.7692%   0.4514%   0.0003%
+circle            dc     1182777   0.0000%   0.0000%   0.0000%      606126  15.6598%  25.1844%   0.0233%
+ulp-grid         inc      613755   1.4791%   0.0000%   0.0000%      724435  22.4238%   0.0000%   0.0000%
+ulp-grid          dc     1916946   0.0001%   0.0000%   0.0000%     1101559   9.2682%   0.0000%   0.0000%
+
+== 3. triangulate a million points and prove the result is Delaunay ==
+$ tdel gen uniform 1000000 --out pts.bin && tdel tri pts.bin --check
+wrote 1000000 uniform points to /tmp/tmp.gTmxWkLGmv/pts.bin
+points       1000000
+duplicates   0
+triangles    1999965
+time         0.749 s (inc, brio)
+min angle    0.0001 deg
+check        Delaunay (33 hull vertices, 0 cocircular edges)
+points       1000000
+duplicates   0
+triangles    1999965
+time         2.336 s (dc)
+min angle    0.0001 deg
+check        Delaunay (33 hull vertices, 0 cocircular edges)
+
+== 4. degenerate input: an integer lattice has a tie in every square ==
+$ tdel gen grid 10000 --out grid.txt && tdel tri grid.txt --check
+wrote 10000 grid points to /tmp/tmp.gTmxWkLGmv/grid.txt
+points       10000
+duplicates   0
+triangles    19602
+time         0.014 s (inc, brio)
+min angle    45.0000 deg
+check        Delaunay (396 hull vertices, 9801 cocircular edges)
+
+== 5. the same code with plain floats, on hostile and harmless inputs ==
+$ tdel robust --n 2000 --runs 10
+2000 points, 10 runs each: valid / invalid mesh / insertion failed
+kind                  naive inc         naive dc        exact inc         exact dc
+uniform                  10/0/0           10/0/0           10/0/0           10/0/0
+clusters                 10/0/0           10/0/0           10/0/0           10/0/0
+grid                     10/0/0           10/0/0           10/0/0           10/0/0
+grid-rot                 0/0/10            0/9/1           10/0/0           10/0/0
+circle                   0/10/0           0/10/0           10/0/0           10/0/0
+circle-jitter            0/10/0           0/10/0           10/0/0           10/0/0
+ulp-grid                 10/0/0           10/0/0           10/0/0           10/0/0
+
+== 6. one failure up close: 2,000 points on a circle ==
+$ tdel gen circle 2000 --out c.txt && tdel tri c.txt --naive --check
+wrote 2000 circle points to /tmp/tmp.gTmxWkLGmv/c.txt
+points       2000
+duplicates   0
+triangles    1998
+time         0.001 s (inc, brio)
+min angle    0.0900 deg
+check        NOT Delaunay: edge 8-1474 is not locally Delaunay
+points       2000
+duplicates   0
+triangles    1584
+time         0.000 s (dc)
+min angle    0.0900 deg
+check        NOT Delaunay: 2000 distinct points but 1777 vertices
+points       2000
+duplicates   0
+triangles    1998
+time         0.006 s (inc, brio)
+min angle    0.0900 deg
+check        Delaunay (2000 hull vertices, 1 cocircular edges)
+
+== 7. a Voronoi diagram ==
+$ tdel gen normal 200 --out n.txt && tdel tri n.txt --svg docs/voronoi.svg --voronoi
+wrote 200 normal points to /tmp/tmp.gTmxWkLGmv/n.txt
+points       200
+duplicates   0
+triangles    387
+time         0.000 s (inc, brio)
+min angle    2.1735 deg
+
+== 8. speed of both algorithms and every insertion order ==
+$ tdel bench --n 1000000
+1000000 points, seconds (best of 1); random order only up to 200,000 points
+kind        inc brio   hilbert    random        dc  dc naive
+uniform        1.125     0.739         -     1.827     1.317
+normal         0.906     0.676         -     1.680     1.120
+clusters       0.828     0.875         -     1.566     1.213
+grid           1.107     1.318         -     0.658     0.322
