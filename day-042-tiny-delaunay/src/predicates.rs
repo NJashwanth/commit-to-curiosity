@@ -298,6 +298,9 @@ pub fn orient2d_exact(a: P, b: P, c: P) -> Vec<f64> {
 /// A pair of predicates the triangulators are generic over, so the same code
 /// can run with exact or with plain floating-point arithmetic.
 pub trait Predicates {
+    /// Whether the triangulators should check invariants that exact
+    /// arithmetic guarantees.
+    const CHECKED: bool = false;
     fn orient(a: P, b: P, c: P) -> f64;
     fn incircle(a: P, b: P, c: P, d: P) -> f64;
 }
@@ -320,6 +323,7 @@ impl Predicates for Robust {
 }
 
 impl Predicates for Naive {
+    const CHECKED: bool = true;
     #[inline(always)]
     fn orient(a: P, b: P, c: P) -> f64 {
         orient2d_naive(a, b, c)
