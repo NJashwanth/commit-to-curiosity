@@ -22,17 +22,18 @@ const CCWERRBOUND_B: f64 = (2.0 + 12.0 * EPSILON) * EPSILON;
 const CCWERRBOUND_C: f64 = (9.0 + 64.0 * EPSILON) * EPSILON * EPSILON;
 const ICCERRBOUND_A: f64 = (10.0 + 96.0 * EPSILON) * EPSILON;
 const ICCERRBOUND_B: f64 = (4.0 + 48.0 * EPSILON) * EPSILON;
+const ICCERRBOUND_C: f64 = (44.0 + 576.0 * EPSILON) * EPSILON * EPSILON;
 
 /// How often each stage settled a predicate, counted per thread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StageCounts {
     pub orient: [u64; 4],
-    pub incircle: [u64; 3],
+    pub incircle: [u64; 4],
 }
 
 thread_local! {
     static ORIENT: [Cell<u64>; 4] = const { [const { Cell::new(0) }; 4] };
-    static INCIRCLE: [Cell<u64>; 3] = const { [const { Cell::new(0) }; 3] };
+    static INCIRCLE: [Cell<u64>; 4] = const { [const { Cell::new(0) }; 4] };
 }
 
 #[inline(always)]
@@ -176,8 +177,9 @@ fn orient2d_adapt(a: P, b: P, c: P, detsum: f64) -> f64 {
 
 /// Adaptive exact incircle test. Stage A is plain floating point with an
 /// error bound, stage B evaluates the determinant of the rounded coordinate
-/// differences exactly, and stage C (counted as index 2) is a fully exact
-/// evaluation on the input doubles.
+/// differences exactly, stage C adds a first-order correction for the
+/// differences' roundoff, and the last stage is a fully exact evaluation on
+/// the input doubles (simpler than predicates.c's, which reuses stage B).
 #[inline]
 pub fn incircle(a: P, b: P, c: P, d: P) -> f64 {
     let (adx, ady) = (a[0] - d[0], a[1] - d[1]);
@@ -242,20 +244,40 @@ fn incircle_adapt(a: P, b: P, c: P, d: P, permanent: f64) -> f64 {
         bump_incircle(1);
         return det;
     }
-    let tails = [
-        two_diff_tail(a[0], d[0], adx),
-        two_diff_tail(a[1], d[1], ady),
-        two_diff_tail(b[0], d[0], bdx),
-        two_diff_tail(b[1], d[1], bdy),
-        two_diff_tail(c[0], d[0], cdx),
-        two_diff_tail(c[1], d[1], cdy),
-    ];
-    if tails.iter().all(|&t| t == 0.0) {
+    let adxtail = two_diff_tail(a[0], d[0], adx);
+    let adytail = two_diff_tail(a[1], d[1], ady);
+    let bdxtail = two_diff_tail(b[0], d[0], bdx);
+    let bdytail = two_diff_tail(b[1], d[1], bdy);
+    let cdxtail = two_diff_tail(c[0], d[0], cdx);
+    let cdytail = two_diff_tail(c[1], d[1], cdy);
+    if adxtail == 0.0
+        && bdxtail == 0.0
+        && cdxtail == 0.0
+        && adytail == 0.0
+        && bdytail == 0.0
+        && cdytail == 0.0
+    {
         // The differences were exact, so `fin` is the exact determinant.
         bump_incircle(1);
         return sign(&fin);
     }
-    bump_incircle(2);
+    // Stage C: add the first-order effect of the differences' roundoff.
+    let errbound = ICCERRBOUND_C * permanent + RESULTERRBOUND * det.abs();
+    let det = det
+        + ((adx * adx + ady * ady)
+            * ((bdx * cdytail + cdy * bdxtail) - (bdy * cdxtail + cdx * bdytail))
+            + 2.0 * (adx * adxtail + ady * adytail) * (bdx * cdy - bdy * cdx))
+        + ((bdx * bdx + bdy * bdy)
+            * ((cdx * adytail + ady * cdxtail) - (cdy * adxtail + adx * cdytail))
+            + 2.0 * (bdx * bdxtail + bdy * bdytail) * (cdx * ady - cdy * adx))
+        + ((cdx * cdx + cdy * cdy)
+            * ((adx * bdytail + bdy * adxtail) - (ady * bdxtail + bdx * adytail))
+            + 2.0 * (cdx * cdxtail + cdy * cdytail) * (adx * bdy - ady * bdx));
+    if det >= errbound || -det >= errbound {
+        bump_incircle(2);
+        return det;
+    }
+    bump_incircle(3);
     sign(&incircle_exact(a, b, c, d))
 }
 

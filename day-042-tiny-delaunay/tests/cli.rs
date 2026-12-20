@@ -65,6 +65,17 @@ fn gen_tri_check_roundtrip() {
     assert!(r(&["tri", &pts, "--algo", "x"]).is_err());
     assert!(r(&["tri", &pts, "--order", "x"]).is_err());
     // a broken mesh is reported, not an error
+    let mut t = io::read_triangles(&tris).unwrap();
+    for x in t.iter_mut() {
+        x.swap(1, 2);
+    }
+    io::write_triangles(&tris, &t).unwrap();
+    assert!(r(&["check", &pts, &tris]).unwrap().starts_with("NOT"));
+    assert!(
+        r(&["check", &pts, &tris, "--orient"])
+            .unwrap()
+            .starts_with("Delaunay")
+    );
     std::fs::write(&tris, "0 1 2\n").unwrap();
     assert!(r(&["check", &pts, &tris]).unwrap().starts_with("NOT"));
     std::fs::write(&tris, "0 1\n").unwrap();

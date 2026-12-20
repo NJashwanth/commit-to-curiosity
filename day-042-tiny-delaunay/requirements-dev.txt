@@ -1,0 +1,5 @@
+# only for scripts/oracle.py and scripts/figures.py; the Rust code has no dependencies
+numpy
+scipy
+triangle
+matplotlib

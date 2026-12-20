@@ -17,7 +17,8 @@ usage:
                                                grid-rot circle circle-jitter line dupes ulp-grid)
   tdel tri FILE [--algo inc|dc] [--naive] [--order brio|hilbert|random|input] [--seed S]
            [--out TRIS] [--svg FILE] [--voronoi] [--check]
-  tdel check POINTS TRIS                       prove a mesh is Delaunay with exact predicates
+  tdel check POINTS TRIS [--orient]            prove a mesh is Delaunay with exact predicates
+                                               (--orient: accept clockwise triangles)
   tdel robust [--n N] [--runs R]               plain floats against exact predicates
   tdel stages [KIND] [N]                       how often each predicate stage decides
   tdel orient-grid [--size N] [--out PREFIX]   Kettner's orientation picture, naive and exact
@@ -33,7 +34,7 @@ struct Args {
 
 impl Args {
     fn parse(args: &[String]) -> Args {
-        let flags = ["--voronoi", "--check", "--naive"];
+        let flags = ["--voronoi", "--check", "--naive", "--orient"];
         let mut pos = vec![];
         let mut opts = vec![];
         let mut i = 0;
@@ -197,7 +198,19 @@ fn cmd_check(a: &Args) -> Result<String, String> {
         _ => return Err("check: need POINTS and TRIS".into()),
     };
     let pts = io::read_points(p)?;
-    let tris = io::read_triangles(t)?;
+    let mut tris = io::read_triangles(t)?;
+    if a.flag("--orient") {
+        // other tools may list triangles clockwise; fix that with the exact
+        // orientation test (a flat triangle stays flat and fails the check)
+        for t in tris.iter_mut() {
+            if t.iter().all(|&v| (v as usize) < pts.len())
+                && predicates::orient2d(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize])
+                    < 0.0
+            {
+                t.swap(0, 1);
+            }
+        }
+    }
     match validate(&pts, &tris) {
         Ok(r) => Ok(format!(
             "Delaunay: {} vertices, {} triangles, {} hull vertices, {} interior edges, {} cocircular\n",
@@ -294,8 +307,8 @@ fn cmd_stages(a: &Args) -> Result<String, String> {
     .unwrap();
     writeln!(
         s,
-        "{:<14} {:>5} {:>11} {:>10} {:>10} {:>10} {:>11} {:>10} {:>10}",
-        "kind", "algo", "orient", "B", "C", "exact", "incircle", "B", "exact"
+        "{:<14} {:>5} {:>11} {:>9} {:>9} {:>9} {:>11} {:>9} {:>9} {:>9}",
+        "kind", "algo", "orient", "B", "C", "exact", "incircle", "B", "C", "exact"
     )
     .unwrap();
     for kind in &kinds {
@@ -308,7 +321,7 @@ fn cmd_stages(a: &Args) -> Result<String, String> {
             let ti: u64 = c.incircle.iter().sum();
             writeln!(
                 s,
-                "{:<14} {:>5} {:>11} {:>10} {:>10} {:>10} {:>11} {:>10} {:>10}",
+                "{:<14} {:>5} {:>11} {:>9} {:>9} {:>9} {:>11} {:>9} {:>9} {:>9}",
                 kind,
                 algo,
                 to,
@@ -317,7 +330,8 @@ fn cmd_stages(a: &Args) -> Result<String, String> {
                 pct(c.orient[3], to),
                 ti,
                 pct(c.incircle[1], ti),
-                pct(c.incircle[2], ti)
+                pct(c.incircle[2], ti),
+                pct(c.incircle[3], ti)
             )
             .unwrap();
         }

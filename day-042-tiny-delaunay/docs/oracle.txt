@@ -1,0 +1,63 @@
+predicates against Fractions on near-degenerate inputs
+  orient2d  10000 cases: tdel wrong 0, plain floats wrong 1908 (19.1%)
+  incircle  10000 cases: tdel wrong 0, plain floats wrong 380 (3.8%)
+
+same triangles as qhull (scipy 1.18.1) and Triangle on points in general position
+  uniform               10         11 triangles  dc True  Triangle True  qhull True
+  uniform              100        182 triangles  dc True  Triangle True  qhull True
+  uniform             1000       1976 triangles  dc True  Triangle True  qhull True
+  uniform            10000      19978 triangles  dc True  Triangle True  qhull True
+  uniform           100000     199969 triangles  dc True  Triangle True  qhull True
+  uniform          1000000    1999967 triangles  dc True  Triangle True  qhull True
+  normal                10         14 triangles  dc True  Triangle True  qhull True
+  normal               100        186 triangles  dc True  Triangle True  qhull True
+  normal              1000       1988 triangles  dc True  Triangle True  qhull True
+  normal             10000      19985 triangles  dc True  Triangle True  qhull True
+  normal            100000     199985 triangles  dc True  Triangle True  qhull True
+  normal           1000000    1999984 triangles  dc True  Triangle True  qhull True
+  clusters              10         12 triangles  dc True  Triangle True  qhull True
+  clusters             100        189 triangles  dc True  Triangle True  qhull True
+  clusters            1000       1982 triangles  dc True  Triangle True  qhull True
+  clusters           10000      19981 triangles  dc True  Triangle True  qhull True
+  clusters          100000     199977 triangles  dc True  Triangle True  qhull False (2 triangles differ; tdel check on qhull: NOT Delaunay: edge 46931-81860 is not locally Delaunay)
+  clusters         1000000    1999973 triangles  dc True  Triangle True  qhull False (8 triangles differ; tdel check on qhull: NOT Delaunay: edge 57202-132522 is not locally Delaunay)
+  circle-jitter         10          8 triangles  dc True  Triangle True  qhull False (8 triangles differ; tdel check on qhull: NOT Delaunay: edge 0-4 is not locally Delaunay)
+  circle-jitter        100         98 triangles  dc True  Triangle True  qhull False (98 triangles differ; tdel check on qhull: NOT Delaunay: edge 0-31 is not locally Delaunay)
+  circle-jitter       1000        998 triangles  dc True  Triangle True  qhull False (994 triangles differ; tdel check on qhull: NOT Delaunay: edge 0-653 is not locally Delaunay)
+  circle-jitter      10000       9998 triangles  dc True  Triangle True  qhull False (9997 triangles differ; tdel check on qhull: NOT Delaunay: edge 0-3642 is not locally Delaunay)
+
+every tool's output through tdel check (exact) on hostile inputs
+  grid (10000 points)
+    tdel inc  Delaunay: 10000 vertices, 19602 triangles, 396 hull vertices, 29205 interior edges, 9801 cocircular
+    tdel dc   Delaunay: 10000 vertices, 19602 triangles, 396 hull vertices, 29205 interior edges, 9801 cocircular
+    qhull     Delaunay: 10000 vertices, 19602 triangles, 396 hull vertices, 29205 interior edges, 9801 cocircular
+    Triangle  Delaunay: 10000 vertices, 19602 triangles, 396 hull vertices, 29205 interior edges, 9801 cocircular
+  grid-rot (10000 points)
+    tdel inc  Delaunay: 10000 vertices, 19976 triangles, 22 hull vertices, 29953 interior edges, 1295 cocircular
+    tdel dc   Delaunay: 10000 vertices, 19976 triangles, 22 hull vertices, 29953 interior edges, 1295 cocircular
+    qhull     NOT Delaunay: edge 2-101 is not locally Delaunay
+    Triangle  Delaunay: 10000 vertices, 19976 triangles, 22 hull vertices, 29953 interior edges, 1295 cocircular
+  circle (5000 points)
+    tdel inc  Delaunay: 5000 vertices, 4998 triangles, 5000 hull vertices, 4997 interior edges, 1 cocircular
+    tdel dc   Delaunay: 5000 vertices, 4998 triangles, 5000 hull vertices, 4997 interior edges, 1 cocircular
+    qhull     NOT Delaunay: edge 0-832 is not locally Delaunay
+    Triangle  Delaunay: 5000 vertices, 4998 triangles, 5000 hull vertices, 4997 interior edges, 1 cocircular
+  circle-jitter (5000 points)
+    tdel inc  Delaunay: 5000 vertices, 4998 triangles, 5000 hull vertices, 4997 interior edges, 0 cocircular
+    tdel dc   Delaunay: 5000 vertices, 4998 triangles, 5000 hull vertices, 4997 interior edges, 0 cocircular
+    qhull     NOT Delaunay: edge 1-1370 is not locally Delaunay
+    Triangle  Delaunay: 5000 vertices, 4998 triangles, 5000 hull vertices, 4997 interior edges, 0 cocircular
+  ulp-grid (10000 points)
+    tdel inc  Delaunay: 10000 vertices, 19602 triangles, 396 hull vertices, 29205 interior edges, 9801 cocircular
+    tdel dc   Delaunay: 10000 vertices, 19602 triangles, 396 hull vertices, 29205 interior edges, 9801 cocircular
+    qhull     NOT Delaunay: 10000 distinct points but 4 vertices
+    Triangle  Delaunay: 10000 vertices, 19602 triangles, 396 hull vertices, 29205 interior edges, 9801 cocircular
+
+triangulation time in seconds (best of 3; qhull once)
+  kind                tdel inc   tdel dc  Triangle     qhull
+  uniform 1,000,000      0.955     1.958     1.160     8.342
+  normal 1,000,000       0.830     1.588     1.032     7.925
+  grid 1,000,000         1.018     0.664     0.772    16.520
+  circle 10,000          0.014     0.027     0.009     8.027
+
+all agree

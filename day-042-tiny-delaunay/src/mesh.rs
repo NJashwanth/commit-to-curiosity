@@ -69,10 +69,10 @@ pub fn validate(pts: &[P], tris: &[[u32; 3]]) -> Result<Report, String> {
         if tris.is_empty() {
             // only possible when all points are collinear
             let i = (0..pts.len()).find(|&i| pts[i] != pts[0]);
-            if let Some(i) = i {
-                if pts.iter().any(|&p| orient2d(pts[0], pts[i], p) != 0.0) {
-                    return Err("no triangles but the points are not collinear".into());
-                }
+            if let Some(i) = i
+                && pts.iter().any(|&p| orient2d(pts[0], pts[i], p) != 0.0)
+            {
+                return Err("no triangles but the points are not collinear".into());
             }
             return Ok(Report {
                 vertices: n,
