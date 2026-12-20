@@ -1,0 +1,25 @@
+[package]
+name = "tiny-delaunay"
+version = "0.1.0"
+edition = "2024"
+description = "Delaunay triangulation from scratch: Shewchuk's adaptive exact predicates, incremental insertion with ghost triangles, and Guibas-Stolfi divide and conquer"
+license = "MIT"
+
+[lib]
+name = "tiny_delaunay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tdel"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.test]
+opt-level = 2
