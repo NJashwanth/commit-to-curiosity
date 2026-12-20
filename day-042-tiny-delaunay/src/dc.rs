@@ -7,6 +7,7 @@
 //! circumcircle is empty, and edges of either half that it invalidates are
 //! deleted on the way.
 
+use crate::incremental::Failure;
 use crate::mesh::Mesh;
 use crate::predicates::{P, Predicates};
 
@@ -103,6 +104,9 @@ struct Dc<'a, Pr: Predicates> {
     pts: &'a [P],
     q: QuadEdge,
     incircle_tests: u64,
+    /// Loop iterations left before giving up; only inconsistent (inexact)
+    /// predicates can exhaust it.
+    budget: u64,
     _pr: std::marker::PhantomData<Pr>,
 }
 
@@ -122,6 +126,14 @@ impl<Pr: Predicates> Dc<'_, Pr> {
     #[inline(always)]
     fn leftof(&self, x: u32, e: u32) -> bool {
         self.ccw(x, self.q.org(e), self.q.dest(e))
+    }
+    #[inline(always)]
+    fn tick(&mut self) -> bool {
+        if self.budget == 0 {
+            return false;
+        }
+        self.budget -= 1;
+        true
     }
     #[inline(always)]
     fn incircle(&mut self, a: u32, b: u32, c: u32, d: u32) -> bool {
@@ -153,9 +165,18 @@ impl<Pr: Predicates> Dc<'_, Pr> {
         }
         let mid = s.len() / 2;
         let (mut ldo, mut ldi) = self.solve(&s[..mid]);
+        if self.budget == 0 {
+            return (ldo, ldi);
+        }
         let (mut rdi, mut rdo) = self.solve(&s[mid..]);
+        if self.budget == 0 {
+            return (ldo, rdo);
+        }
         // lower common tangent
         loop {
+            if !self.tick() {
+                return (ldo, rdo);
+            }
             if self.leftof(self.q.org(rdi), ldi) {
                 ldi = self.q.lnext(ldi);
             } else if self.rightof(self.q.org(ldi), rdi) {
@@ -173,6 +194,9 @@ impl<Pr: Predicates> Dc<'_, Pr> {
         }
         // merge
         loop {
+            if !self.tick() {
+                return (ldo, rdo);
+            }
             let mut lcand = self.q.onext(sym(basel));
             if self.rightof(self.q.dest(lcand), basel) {
                 loop {
@@ -183,7 +207,7 @@ impl<Pr: Predicates> Dc<'_, Pr> {
                         self.q.dest(lcand),
                         self.q.dest(nxt),
                     );
-                    if !self.incircle(bd, bo, ld, nd) {
+                    if !self.tick() || !self.incircle(bd, bo, ld, nd) {
                         break;
                     }
                     self.q.delete(lcand);
@@ -200,7 +224,7 @@ impl<Pr: Predicates> Dc<'_, Pr> {
                         self.q.dest(rcand),
                         self.q.dest(nxt),
                     );
-                    if !self.incircle(bd, bo, rd, nd) {
+                    if !self.tick() || !self.incircle(bd, bo, rd, nd) {
                         break;
                     }
                     self.q.delete(rcand);
@@ -262,7 +286,7 @@ pub struct Stats {
 }
 
 /// Triangulates `pts` by divide and conquer with the given predicates.
-pub fn triangulate_with<Pr: Predicates>(pts: &[P]) -> (Mesh, Stats) {
+pub fn triangulate_with<Pr: Predicates>(pts: &[P]) -> Result<(Mesh, Stats), Failure> {
     let mut idx: Vec<u32> = (0..pts.len() as u32).collect();
     idx.sort_unstable_by(|&a, &b| {
         let (p, q) = (pts[a as usize], pts[b as usize]);
@@ -273,36 +297,44 @@ pub fn triangulate_with<Pr: Predicates>(pts: &[P]) -> (Mesh, Stats) {
     idx.dedup_by(|a, b| pts[*a as usize] == pts[*b as usize]);
     let duplicates = pts.len() - idx.len();
     if idx.len() < 3 {
-        return (
+        return Ok((
             Mesh {
                 triangles: vec![],
                 duplicates,
             },
             Stats::default(),
-        );
+        ));
     }
+    let logn = 64 - (idx.len() as u64).leading_zeros() as u64;
+    let budget = (16 * logn + 64) * idx.len() as u64;
     let mut dc = Dc::<Pr> {
         pts,
         q: QuadEdge::with_capacity(idx.len()),
         incircle_tests: 0,
+        budget,
         _pr: std::marker::PhantomData,
     };
     dc.solve(&idx);
+    if dc.budget == 0 {
+        return Err(Failure::Stuck);
+    }
     let stats = Stats {
         edges_made: dc.q.dead.len(),
         edges_alive: dc.q.edges(),
         incircle_tests: dc.incircle_tests,
     };
-    (
+    Ok((
         Mesh {
             triangles: dc.triangles(),
             duplicates,
         },
         stats,
-    )
+    ))
 }
 
 /// Triangulates with exact predicates.
 pub fn triangulate(pts: &[P]) -> Mesh {
-    triangulate_with::<crate::predicates::Robust>(pts).0
+    triangulate_with::<crate::predicates::Robust>(pts)
+        .expect("exact predicates cannot fail")
+        .0
 }

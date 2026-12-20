@@ -210,7 +210,9 @@ fn naive_predicates_fail_on_hostile_input() {
         let kind = if seed % 2 == 0 { "grid-rot" } else { "circle" };
         let pts = generate(kind, 400, seed).unwrap();
         match triangulate_with::<Naive>(&pts, Order::Random, seed) {
-            Err(Failure::WalkLoop { .. }) | Err(Failure::BadCavity { .. }) => failures += 1,
+            Err(Failure::WalkLoop { .. })
+            | Err(Failure::BadCavity { .. })
+            | Err(Failure::Stuck) => failures += 1,
             Ok(out) => {
                 if validate(&pts, &out.mesh.triangles).is_err() {
                     invalid += 1;

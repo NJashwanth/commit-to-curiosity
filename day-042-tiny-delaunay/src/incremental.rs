@@ -34,6 +34,8 @@ pub enum Failure {
     WalkLoop { point: u32 },
     /// The cavity was not a disk star-shaped from the new point.
     BadCavity { point: u32 },
+    /// Divide and conquer's merge did not finish within any sane budget.
+    Stuck,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -28,7 +28,7 @@ fn valid_on_every_kind() {
     for kind in KINDS {
         for &n in &[0usize, 1, 2, 3, 4, 5, 8, 9, 64, 1000, 10000] {
             let pts = generate(kind, n, 7).unwrap();
-            let (m, st) = dc::triangulate_with::<Robust>(&pts);
+            let (m, st) = dc::triangulate_with::<Robust>(&pts).unwrap();
             let rep = validate(&pts, &m.triangles).unwrap_or_else(|e| panic!("{kind} {n}: {e}"));
             assert_eq!(m.duplicates, pts.len() - distinct_points(&pts));
             assert_eq!(rep.vertices, distinct_points(&pts));
@@ -69,9 +69,13 @@ fn naive_dc_breaks_too() {
     let mut broken = 0;
     for seed in 0..10 {
         let pts = generate("grid-rot", 2000 + 37 * seed as usize, seed).unwrap();
-        let (m, _) = dc::triangulate_with::<Naive>(&pts);
-        if validate(&pts, &m.triangles).is_err() {
-            broken += 1;
+        match dc::triangulate_with::<Naive>(&pts) {
+            Ok((m, _)) => {
+                if validate(&pts, &m.triangles).is_err() {
+                    broken += 1;
+                }
+            }
+            Err(_) => broken += 1,
         }
     }
     assert!(broken >= 5, "{broken}");
