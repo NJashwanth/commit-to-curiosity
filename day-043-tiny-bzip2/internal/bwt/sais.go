@@ -32,21 +32,21 @@ func sais(t []int32, sa []int32, k int) {
 	}
 	isLMS := func(i int) bool { return i > 0 && stype[i] && !stype[i-1] }
 
+	// Character counts are fixed, so count once and rebuild bucket heads or
+	// tails from them.
+	cnt := make([]int32, k)
+	for _, c := range t {
+		cnt[c]++
+	}
 	bkt := make([]int32, k)
 	bucketEnds := func(end bool) {
-		for i := range bkt {
-			bkt[i] = 0
-		}
-		for _, c := range t {
-			bkt[c]++
-		}
 		sum := int32(0)
-		for i := range bkt {
-			sum += bkt[i]
+		for i, c := range cnt {
+			sum += c
 			if end {
 				bkt[i] = sum
 			} else {
-				bkt[i] = sum - bkt[i]
+				bkt[i] = sum - c
 			}
 		}
 	}

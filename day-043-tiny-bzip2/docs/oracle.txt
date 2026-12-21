@@ -1,0 +1,10 @@
+$ tbz oracle -levels 1,9 $GOROOT/src      # every file in the Go 1.27 source tree
+12039 files, 132543082 bytes, levels 1,9: 24078 of 24078 compressions identical to bzip2, 24078 of 24078 bzip2 files decoded exactly
+
+$ tbz oracle -levels 1,9 /usr/bin          # 699 regular files, symlinks skipped
+699 files, 651404331 bytes, levels 1,9: 1398 of 1398 compressions identical to bzip2, 1398 of 1398 bzip2 files decoded exactly
+
+$ tbz oracle -levels 1,2,3,4,5,6,7,8,9 corpus/   # go-src-20MB.txt, vim-docs.txt, go-net-src.txt, go-binary, dna-8MB, random-5MB
+6 files, 64433813 bytes, levels 1,2,3,4,5,6,7,8,9: 54 of 54 compressions identical to bzip2, 54 of 54 bzip2 files decoded exactly
+
+Wall time: 2m10s, 5m19s and 2m42s on 4 cores (bzip2 runs once per file and level).

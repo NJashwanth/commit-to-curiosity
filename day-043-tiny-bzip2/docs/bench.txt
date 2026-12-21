@@ -1,0 +1,7 @@
+file                        bytes   ratio     tbz-c  tbz-c-j4   bzip2-c     tbz-d   bzip2-d      go-d
+go-src-20MB.txt          20000000  10.659     2.987     0.919     1.951     0.424     0.403     0.601
+vim-docs.txt              9932585   4.569     2.251     0.632     0.693     0.399     0.408     0.458
+go-binary                17304290   2.680     3.331     1.044     1.115     0.596     0.990     0.911
+dna-8MB                   8000000   3.659     2.028     0.626     0.597     0.399     0.487     0.452
+random-5MB                5000000   0.996     1.660     0.559     0.498     0.249     0.377     0.551
+(seconds, best of 2 runs; bzip2 times include starting the process and the pipe)
