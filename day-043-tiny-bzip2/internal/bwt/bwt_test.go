@@ -120,3 +120,32 @@ func BenchmarkRotations900k(b *testing.B) {
 		Rotations(s)
 	}
 }
+
+func TestFallbackSortIsAValidOrder(t *testing.T) {
+	rng := rand.New(rand.NewSource(10))
+	for trial := 0; trial < 3000; trial++ {
+		s := gen(rng)
+		if trial%3 == 0 && len(s) < 2000 {
+			s = bytes.Repeat(s, 2+rng.Intn(30))
+		}
+		ptr, orig := FallbackSort(s)
+		ref, _ := Rotations(s)
+		if len(ptr) != len(s) {
+			t.Fatal("length")
+		}
+		// Rotations are equal exactly when their starts agree modulo the
+		// period, so comparing residues checks the order without copying.
+		p := int32(Period(s))
+		for i := range ptr {
+			if ptr[i]%p != ref[i]%p {
+				t.Fatalf("%q: rotation %d differs", s, i)
+			}
+		}
+		if len(s) > 0 && ptr[orig] != 0 {
+			t.Fatal("origPtr")
+		}
+	}
+	if p, o := FallbackSort(nil); p != nil || o != 0 {
+		t.Fatal("empty")
+	}
+}

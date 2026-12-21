@@ -62,10 +62,21 @@ func Rotations(block []byte) (ptr []int32, origPtr int) {
 	return ptr, origPtr
 }
 
+// BzipOrder sorts rotations the way bzip2's output needs: SA-IS through the
+// primitive root for ordinary blocks, where the order is unique, and bzip2's
+// own fallback sort for periodic blocks, where only bzip2's tie order gives
+// its origPtr.
+func BzipOrder(block []byte) ([]int32, int) {
+	if len(block) > 0 && Period(block) < len(block) {
+		return FallbackSort(block)
+	}
+	return Rotations(block)
+}
+
 // Transform returns the last column of the sorted rotation matrix and the
-// row of the original block.
+// row of the original block, in bzip2's order.
 func Transform(block []byte) ([]byte, int) {
-	ptr, orig := Rotations(block)
+	ptr, orig := BzipOrder(block)
 	n := len(block)
 	out := make([]byte, n)
 	for i, s := range ptr {
