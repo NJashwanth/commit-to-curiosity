@@ -1,0 +1,48 @@
+
+== 1. Compress a Go source file and compare with bzip2 -9, byte for byte
+140485 server.go
+37282 server.go.bz2
+identical to bzip2 -9 (2e89063dbdf00348...)
+decodes back exactly
+
+== 2. Inside the file: one block, split into its sections
+server.go.bz2: 37282 bytes -> 140485 bytes (2.123 bits per byte), 1 blocks
+ st blk      bit@      out     rle1  symbols  used tbl  sels  origPtr hdr+map selbits tblbits  databits    bpb
+  0   0        32   140485   140398    81540   110   6  1631    35969     297    3340    1462    293044  2.122
+
+== 3. What each stage buys (bits per input byte)
+blk     input after-rle   symbols   same%  order-0    mtf-H    coded   tables
+  0    140485    140398     81540   63.3%    5.018    2.191    2.087    0.036
+(order-0, mtf-H, coded and tables in bits per input byte; same% = BWT output bytes equal to the one before)
+
+== 4. A periodic block: aaaabbbb x 3000 has 3000 equal copies of each rotation
+identical to bzip2 -9; origPtr:
+  bzip2 puts rotation 0 at row 16999 of 30000 (an order of equal rotations that only its fallbackSort gives)
+
+== 5. A randomised block (bzip2 0.9.0 style), still read by today's bzip2
+  block flagged: randomised
+  bzip2 -d undoes the flips: output matches
+
+== 6. Damage one block of a multi-block file and recover the others
+bzip2: http.txt.bz2: data integrity (CRC) error in data
+block   0 at bit         32,    186144 bits, crc 492f7923: ok
+block   1 at bit     186176,    184659 bits, crc ad5b7d53: ok
+block   2 at bit     370835,    193700 bits, crc cf571613: ok
+block   3 at bit     564535,    195361 bits, crc 2a79d082: ok
+block   4 at bit     759896,    198934 bits, crc ebad3a66: LOST: bzip2: block CRC mismatch
+block   5 at bit     958830,    204145 bits, crc 2857fa14: ok
+block   6 at bit    1162975,    164624 bits, crc 52cb8523: ok
+block   7 at bit    1327599,    189421 bits, crc 2033f271: ok
+block   8 at bit    1517020,    168306 bits, crc 6d6c9928: ok
+block   9 at bit    1685326,    194937 bits, crc f623ea00: ok
+9 of 10 blocks recovered, 899749 bytes
+the first blocks match the original
+
+== 7. Parallel blocks give the same bytes
+  -j 1: 1.078 s
+  -j 4: 0.328 s
+  bzip2 -1: 0.467 s
+  -j 1, -j 4 and bzip2 -1 are identical
+
+== 8. Oracle over a whole directory
+169 files, 2963786 bytes, levels 1,9: 338 of 338 compressions identical to bzip2, 338 of 338 bzip2 files decoded exactly
