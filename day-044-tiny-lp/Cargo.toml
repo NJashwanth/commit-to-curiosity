@@ -1,0 +1,20 @@
+[package]
+name = "tiny-lp"
+version = "0.1.0"
+edition = "2021"
+description = "A linear and mixed-integer programming solver from scratch"
+license = "MIT"
+
+[lib]
+name = "tinylp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tlp"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+debug = false
+opt-level = 3
