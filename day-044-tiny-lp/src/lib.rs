@@ -1,6 +1,8 @@
 //! tiny-lp: linear and mixed-integer programming from scratch.
 
 pub mod dense;
+pub mod lu;
+pub mod simplex;
 pub mod model;
 pub mod mps;
 pub mod util;
