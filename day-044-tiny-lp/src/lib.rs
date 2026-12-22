@@ -5,6 +5,7 @@ pub mod dense;
 pub mod lpformat;
 pub mod lu;
 pub mod simplex;
+pub mod mip;
 pub mod model;
 pub mod mps;
 pub mod util;

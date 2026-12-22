@@ -1221,6 +1221,52 @@ impl Simplex {
         (0..self.n).map(|j| self.cost[j] * self.x[j]).sum()
     }
 
+    /// Objective of the current point as a minimisation (model objective times
+    /// -1 for a maximisation), offset included.
+    pub fn min_objective(&self) -> f64 {
+        self.internal_objective() + self.sign * self.offset
+    }
+
+    /// Current values of the structural variables in model units.
+    pub fn x_model(&self) -> Vec<f64> {
+        (0..self.n).map(|j| self.x[j] * self.colscale[j]).collect()
+    }
+
+    /// Reduced costs of the structurals for the minimisation, in model units.
+    pub fn reduced_costs_model(&self) -> Vec<f64> {
+        let y = self.duals(&self.cost);
+        (0..self.n).map(|j| (self.cost[j] - self.dot_col(j, &y)) / self.colscale[j]).collect()
+    }
+
+    /// Row `pos` of the simplex tableau in model units: the basic variable
+    /// and the coefficients a_j with x_basic + sum_j a_j z_j = 0 over the
+    /// nonbasic variables z (structurals 0..n, then row activities n..n+m).
+    pub fn tableau_row_model(&self, pos: usize) -> (usize, Vec<f64>) {
+        let row = self.tableau_row(pos);
+        let bi = self.head[pos];
+        let ci = if bi < self.n { self.colscale[bi] } else { 1.0 / self.rowscale[bi - self.n] };
+        let mut out = vec![0.0; self.nt()];
+        for j in 0..self.nt() {
+            if row[j] != 0.0 {
+                let cj = if j < self.n { self.colscale[j] } else { 1.0 / self.rowscale[j - self.n] };
+                out[j] = ci * row[j] / cj;
+            }
+        }
+        (bi, out)
+    }
+
+    /// Bounds of any variable (structural or row activity) in model units.
+    pub fn bounds_model(&self, j: usize) -> (f64, f64) {
+        let c = if j < self.n { self.colscale[j] } else { 1.0 / self.rowscale[j - self.n] };
+        (self.lo[j] * c, self.hi[j] * c)
+    }
+
+    /// Value of any variable in model units.
+    pub fn value_model(&self, j: usize) -> f64 {
+        let c = if j < self.n { self.colscale[j] } else { 1.0 / self.rowscale[j - self.n] };
+        self.x[j] * c
+    }
+
     pub fn solve(&mut self) -> Status {
         self.start = Instant::now();
         match self.opts.algorithm {

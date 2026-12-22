@@ -291,6 +291,13 @@ fn parse_with(text: &str, fixed: bool) -> Result<Model, MpsError> {
             }
         }
     }
+    // integer columns from a MARKER block with no bounds at all are binary,
+    // as in the original MPS convention (HiGHS and CPLEX read them the same way)
+    for j in 0..m.num_cols() {
+        if m.integer[j] && !bounded[j] {
+            m.col_hi[j] = 1.0;
+        }
+    }
     if obj_row.is_none() && m.num_rows() == 0 && m.num_cols() == 0 {
         return Err(MpsError { line: 0, msg: "empty model".into() });
     }
