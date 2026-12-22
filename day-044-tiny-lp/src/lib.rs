@@ -2,6 +2,7 @@
 
 pub mod check;
 pub mod dense;
+pub mod gen;
 pub mod lpformat;
 pub mod lu;
 pub mod simplex;
