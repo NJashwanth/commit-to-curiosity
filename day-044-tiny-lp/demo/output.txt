@@ -1,0 +1,122 @@
+
+== 1. A small production plan in the text format, solved and checked independently
+# A small production plan: three products share two machines and a labour budget.
+max: 20 chairs + 30 tables + 14 shelves;
+saw:    1 chairs + 3 tables + 1 shelves <= 120;
+lathe:  2 chairs + 1 tables + 1 shelves <= 100;
+labour: 3 chairs + 4 tables + 2 shelves <= 200;
+shelves <= 30;
+factory: optimal
+objective 1440
+3 iterations, 0.000 s
+phase-1 0  refactors 2  primal viol 0.0e0  dual viol 0.0e0  gap 0.0e0
+independent check: passed
+  chairs           12
+  tables           26
+  shelves          30
+
+== 2. The same problem read back from MPS
+NAME factory
+OBJSENSE
+    MAX
+ROWS
+ N  OBJ
+ L  saw
+ L  lathe
+ L  labour
+COLUMNS
+    chairs OBJ 20
+    chairs saw 1
+    chairs lathe 2
+
+== 3. Ten Netlib problems against HiGHS (objective, iterations, independent KKT check)
+name                 rows   cols     nnz  status                 objective  rel diff    iters   nodes   seconds  check
+afiro                  27     32      83  optimal        -4.647531428571e2     0.0e0       27       -     0.000  ok
+adlittle               56     97     383  optimal         2.254949631624e5   6.5e-16       92       -     0.001  ok
+blend                  74     83     491  optimal        -3.081214984583e1   1.5e-15      111       -     0.001  ok
+bandm                 305    472    2494  optimal        -1.586280184501e2   1.8e-15      610       -     0.022  ok
+degen2                444    534    3978  optimal        -1.435178000000e3   1.6e-16     1208       -     0.051  ok
+d6cube                415   6184   37704  optimal         3.154916666667e2   4.7e-15      913       -     0.284  ok
+pilot4                410   1000    5141  optimal        -2.581139258884e3   1.1e-14     1369       -     0.119  ok
+perold                625   1376    6018  optimal        -9.380755278235e3   2.8e-14     2268       -     0.324  ok
+tuff                  333    587    4520  optimal        2.921477650936e-1     0.0e0      276       -     0.008  ok
+woodw                1098   8405   37474  optimal         1.304476333084e0   1.3e-15     2682       -     1.031  ok
+10 files, 10 agree with the reference to 1e-6, 10 verified independently, 1.84 s in total
+
+== 4. Degeneracy: d6cube with the primal alone (10 s limit) and with the dual
+D6CUBE: 415 rows, 6184 columns (0 integer), 37704 nonzeros, minimise
+  columns: 0 free, 6184 lower only, 0 upper only, 0 boxed, 0 fixed
+  rows:    415 equality, 0 <=, 0 >=, 0 ranged, 0 free
+  |a| from 1 to 360 (ratio 3.6e2)
+D6CUBE: time limit
+18880 iterations, 10.013 s
+phase-1 2062  refactors 190
+D6CUBE: optimal
+objective 315.4916666667
+913 iterations, 0.323 s
+
+== 5. Scaling: pilot4 with and without power-of-two geometric scaling
+  |a| from 0.000037 to 27843.98828 (ratio 7.5e8)
+PILOT4: optimal
+objective -2581.139258884
+1369 iterations, 0.154 s
+PILOT4: optimal
+objective -2581.139258884
+3297 iterations, 0.252 s
+
+== 6. An infeasible problem and its Farkas certificate
+galenet: infeasible
+6 iterations, 0.000 s
+phase-1 0  refactors 2  Farkas margin 28
+independent check: passed
+
+== 7. Mixed-integer: p0033 with and without Gomory cuts
+P0033: optimal
+objective 3089
+1866 iterations, 0.034 s
+bound 3089  gap 0.00e0  nodes 717  root LP 2520.57173913  after 27 cuts 2846.309285388  fixed 0
+P0033: optimal
+objective 3089
+2065 iterations, 0.021 s
+bound 3089  gap 0.00e0  nodes 1142  root LP 2520.57173913  after 0 cuts 2520.57173913  fixed 0
+P0033: optimal
+objective 3089
+17258 iterations, 0.143 s
+bound 3089  gap 0.00e0  nodes 11021  root LP 2520.57173913  after 0 cuts 2520.57173913  fixed 0
+
+== 8. The MPS default that changes an answer: three of nw460's nine integers have no BOUNDS line
+integer columns: 9, with a BV bound: 6; unbounded integers are read as binary
+nwp460: optimal
+objective -176
+nw460.mps Optimal -176.0 2 9 18 0.000 0
+
+== 9. The COIN-OR sample MIPs against HiGHS
+name                 rows   cols     nnz  status                 objective  rel diff    iters   nodes   seconds  check
+exmip1                  5      8      14  optimal         3.236842105263e0   1.0e-16        5       0     0.000  ok
+galenet                 8      8      16  infeasible                     -      same        6       -     0.000  ok
+lseu                   28     89     309  optimal         1.120000000000e3     0.0e0   189100   34963     4.792  ok
+nw460                   2      9      18  optimal        -1.760000000000e2     0.0e0       15       0     0.000  ok
+p0033                  16     33      98  optimal         3.089000000000e3     0.0e0     1866     717     0.032  ok
+p0201                 133    201    1923  optimal         7.615000000000e3     0.0e0    29658    1180     2.714  ok
+p0548                 176    548    1711  optimal         8.691000000000e3     0.0e0    30520    9210     5.917  ok
+pack1                   3      3       6  optimal         2.000000000000e0     0.0e0        4       0     0.000  ok
+tp3                     3      3       5  optimal         1.550000000000e2     0.0e0        6       0     0.000  ok
+tp4                     4      6       9  optimal         0.000000000000e0     0.0e0       28      12     0.000  ok
+10 files, 10 agree with the reference to 1e-6, 10 verified independently, 13.46 s in total
+
+== 10. Generated problems against HiGHS (one of each kind)
+name                 rows   cols     nnz  status                 objective  rel diff    iters   nodes   seconds  check
+knapsack-50-s3          5     50     250  optimal         1.151000000000e3     0.0e0    31498    9444     0.309  ok
+setcover-40-s1         40     80     454  optimal         1.300000000000e2     0.0e0     4722     204     0.171  ok
+facility-30-s1        495    465    1815  optimal         4.564200016543e3   4.0e-16      797       9     0.044  ok
+binpack-14-s2          41    210     432  optimal         5.000000000000e0     0.0e0     8765      22     0.217  ok
+assignment-40-s1       80   1600    3200  optimal         1.530000000000e2     0.0e0      100       0     0.002  ok
+transport-80-s1       160   6400   12800  optimal         6.226000000000e3     0.0e0      251       -     0.015  ok
+randlp-300-s1         202    300    2234  optimal        -1.325033226599e4   3.7e-15      828       -     0.034  ok
+7 files, 7 agree with the reference to 1e-6, 7 verified independently, 0.79 s in total
+  HiGHS binpack-14-s2.mps 0.007 s 1 nodes
+  HiGHS knapsack-50-s3.mps 0.826 s 1755 nodes
+  HiGHS setcover-40-s1.mps 0.369 s 23 nodes
+
+== 11. All 84 Netlib problems
+84 files, 84 agree with the reference to 1e-6, 84 verified independently, 114.26 s in total
