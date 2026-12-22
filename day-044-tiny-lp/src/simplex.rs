@@ -109,6 +109,10 @@ pub struct LpSolution {
     pub refactors: usize,
     pub time: f64,
     pub basis: Basis,
+    /// For an infeasible problem: row multipliers y that prove it (see `check::farkas`).
+    pub farkas: Option<Vec<f64>>,
+    /// For an unbounded problem: a direction in x that improves without limit.
+    pub ray: Option<Vec<f64>>,
 }
 
 pub struct Simplex {
@@ -143,6 +147,8 @@ pub struct Simplex {
     pub dual_iterations: usize,
     dual_watch: bool,
     pub fallbacks: usize,
+    farkas: Option<Vec<f64>>,
+    ray: Option<Vec<f64>>,
     /// Artificial bounds added by dual phase 1: (variable, true lo, true hi).
     art: Vec<(usize, f64, f64)>,
 }
@@ -257,6 +263,8 @@ impl Simplex {
             art: vec![],
             dual_watch: false,
             fallbacks: 0,
+            farkas: None,
+            ray: None,
         };
         s.slack_basis();
         s
@@ -628,6 +636,8 @@ impl Simplex {
                     self.refactor();
                     self.compute_primal();
                     if self.primal_infeasibility().1 > 0 {
+                        // the phase-1 duals are a Farkas certificate
+                        self.farkas = Some(y.clone());
                         return Status::Infeasible;
                     }
                     continue;
@@ -706,6 +716,12 @@ impl Simplex {
                     self.compute_primal();
                     continue;
                 }
+                let mut ray = vec![0.0; self.nt()];
+                ray[q] = dir;
+                for i in 0..self.m {
+                    ray[self.head[i]] = -dir * alpha[i];
+                }
+                self.ray = Some(ray);
                 return Status::Unbounded;
             }
             // second pass: largest |delta| among those within tmax
@@ -1086,6 +1102,10 @@ impl Simplex {
                     since_refresh = 0;
                     continue;
                 }
+                let mut e = vec![0.0; self.m];
+                e[r] = s;
+                self.lu.btran(&mut e);
+                self.farkas = Some(e);
                 return Status::Infeasible;
             }
             let mut q = NONE;
@@ -1255,6 +1275,16 @@ impl Simplex {
             refactors: self.refactors,
             time: self.start.elapsed().as_secs_f64(),
             basis: self.basis(),
+            farkas: if status == Status::Infeasible {
+                self.farkas.as_ref().map(|y| (0..m).map(|r| y[r] * self.rowscale[r]).collect())
+            } else {
+                None
+            },
+            ray: if status == Status::Unbounded {
+                self.ray.as_ref().map(|d| (0..n).map(|j| d[j] * self.colscale[j]).collect())
+            } else {
+                None
+            },
         }
     }
 }
