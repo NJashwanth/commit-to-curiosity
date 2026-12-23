@@ -1,0 +1,66 @@
+tiny-fluid demo, 2026-12-23
+
+$ tfl poisson --n 64,128,256
+L p = f on the unit square, Neumann walls, f = a smooth pattern plus noise, to relative residual 1e-10
+    n  solver iterations         ms     residual
+   64     sor        880      11.60     8.84e-11
+   64      cg        270       5.05     8.61e-11
+   64      mg          9       1.17     5.32e-11
+  128     sor       1830      99.92     9.21e-11
+  128      cg        539      58.85     9.20e-11
+  128      mg          9       3.19     5.99e-11
+  256     sor       3770     810.06     9.54e-11
+  256      cg       1090     389.64     1.03e-10
+  256      mg          9      15.01     6.18e-11
+
+$ tfl tgv --n 16,32,64,128
+Taylor-Green vortex on [0, 2 pi]^2, nu 0.1, to t 1, Adams-Bashforth 2, dt = min(0.2 h, h^2 / (16 nu))
+    n    steps    max error   order    max |div|   KE ratio
+   16       13     1.993e-3       -      5.4e-13   1.004969
+   32       42     5.175e-4    1.95      9.0e-15   1.001271
+   64      167     1.308e-4    1.98      2.3e-15   1.000320
+  128      665     3.284e-5    1.99      4.5e-15   1.000080
+
+$ tfl cavity --re 100 --n 64 --png demo/cavity_re100.png --svg demo/cavity_re100.svg
+cavity Re 100 on 64x64 cells, gamma 0, mg pressure solver
+17244 steps of dt 1.526e-3 to t 26.31, final |du/dt| 1.0e-7, 5.0 s, 1.70 pressure iterations per step, max |div u| 1.2e-10
+centrelines vs Ghia: rms 0.00362, max 0.00908 over 30 points
+primary vortex: psi -0.103211 at (0.6160, 0.7376); Ghia -0.103423 at (0.6172, 0.7344)
+wrote demo/cavity_re100.png
+wrote demo/cavity_re100.svg
+
+$ tfl ghia --n 64 --re 400,1000
+Re 400 (64x64, 9814 steps, 3.0 s)
+centrelines vs Ghia: rms 0.02689, max 0.14551 over 30 points
+primary vortex: psi -0.112004 at (0.5558, 0.6065); Ghia -0.113909 at (0.5547, 0.6055)
+  suspect Ghia entry: v at 0.9063 reads -0.23827, we get -0.38378 (others agree to rms 0.00425)
+without the suspect entries: rms 0.00425, max 0.00772
+Re 1000 (64x64, 18787 steps, 7.0 s)
+centrelines vs Ghia: rms 0.01156, max 0.01727 over 30 points
+primary vortex: psi -0.113614 at (0.5325, 0.5669); Ghia -0.117929 at (0.5313, 0.5625)
+Botella and Peyret (1998): psi -0.1189366 at (0.5308, 0.5652)
+
+$ tfl lbm-cavity --re 100 --n 64
+lattice Boltzmann cavity Re 100 on 64x64 nodes, lid 0.1 (Mach 0.173), tau 0.6920
+17000 steps, 14.6 s, 4.8 million node updates per second
+centrelines vs Ghia: rms 0.00365, max 0.00793 over 30 points
+primary vortex: psi -0.103366 at (0.6159, 0.7377); Ghia -0.103423 at (0.6172, 0.7344)
+
+$ tfl cylinder --case 2d1 --d 20
+Schafer-Turek 2D-1 (Re 20), 440x82 nodes, 20 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.7000, Trt collisions, Bouzidi cylinder wall, dt 1.667e-3 s
+steady after 43000 steps (t 71.7 s), 66.1 s wall, 23.5 million node updates per second
+cd 5.6069  (reference 5.57..5.59, outside)
+cl 0.00985 (reference 0.0104..0.011, outside)
+dp 0.11440 (reference 0.1172..0.1176, outside)
+
+$ tfl cylinder --case 2d2 --d 20 --t-end 12 --png demo/vortex_street.png --svg demo/cylinder_forces.svg --frames demo/frames --every 100 --frames-from 11
+Schafer-Turek 2D-2 (Re 100), 440x82 nodes, 20 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.5400, Trt collisions, Bouzidi cylinder wall, dt 3.333e-4 s
+36000 steps to t 12.00 s, 51.4 s wall, 25.3 million node updates per second
+over the last 3 s (8 shedding periods):
+cd_max 3.3803 (reference 3.22..3.24, outside), mean cd 3.3338
+cl_max 1.0149 (reference 0.99..1.01, outside), cl_min -1.0521
+St 0.2988 (reference 0.295..0.305, inside)
+wrote 31 frames
+wrote demo/vortex_street.png
+wrote demo/cylinder_forces.svg
+wrote demo/vortex_street.gif
