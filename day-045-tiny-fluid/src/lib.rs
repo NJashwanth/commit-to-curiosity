@@ -1,0 +1,4 @@
+//! tiny-fluid: incompressible flow from scratch.
+
+pub mod field;
+pub mod poisson;

@@ -1,0 +1,22 @@
+[package]
+name = "tiny-fluid"
+version = "0.1.0"
+edition = "2021"
+description = "Incompressible flow from scratch: a MAC-grid projection solver with multigrid, a D2Q9 lattice Boltzmann solver, and the Ghia and Schafer-Turek benchmarks"
+license = "MIT"
+
+[lib]
+name = "tiny_fluid"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tfl"
+path = "src/bin/tfl.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+debug = false
