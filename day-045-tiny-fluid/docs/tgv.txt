@@ -1,0 +1,7 @@
+Taylor-Green vortex on [0, 2 pi]^2, nu 0.1, to t 1, Adams-Bashforth 2, dt = min(0.2 h, h^2 / (16 nu))
+    n    steps    max error   order    max |div|   KE ratio
+   16       13     1.993e-3       -      5.4e-13   1.004969
+   32       42     5.175e-4    1.95      9.0e-15   1.001271
+   64      167     1.308e-4    1.98      2.3e-15   1.000320
+  128      665     3.284e-5    1.99      4.5e-15   1.000080
+  256     2657     8.217e-6    2.00      9.0e-15   1.000020

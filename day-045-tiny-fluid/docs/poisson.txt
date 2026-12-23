@@ -1,0 +1,14 @@
+L p = f on the unit square, Neumann walls, f = a smooth pattern plus noise, to relative residual 1e-10
+    n  solver iterations         ms     residual
+   64     sor        880       9.12     8.84e-11
+   64      cg        270       5.01     8.61e-11
+   64      mg          9       0.80     5.32e-11
+  128     sor       1830      68.56     9.21e-11
+  128      cg        539      34.72     9.20e-11
+  128      mg          9       3.02     5.99e-11
+  256     sor       3770     555.57     9.54e-11
+  256      cg       1090     308.06     1.03e-10
+  256      mg          9      13.05     6.18e-11
+  512     sor     100000   65206.31     1.51e-10
+  512      cg       2171    3057.04     1.85e-10
+  512      mg          9      77.64     6.27e-11

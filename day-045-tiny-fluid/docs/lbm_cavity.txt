@@ -1,0 +1,11 @@
+lattice Boltzmann cavity Re 100 on 128x128 nodes, lid 0.1 (Mach 0.173), tau 0.8840
+33000 steps, 16.8 s, 32.2 million node updates per second
+centrelines vs Ghia: rms 0.00385, max 0.00842 over 30 points
+primary vortex: psi -0.103456 at (0.6159, 0.7376); Ghia -0.103423 at (0.6172, 0.7344)
+
+lattice Boltzmann cavity Re 1000 on 128x128 nodes, lid 0.1 (Mach 0.173), tau 0.5384
+138000 steps, 132.6 s, 17.1 million node updates per second
+centrelines vs Ghia: rms 0.00512, max 0.01140 over 30 points
+primary vortex: psi -0.118459 at (0.5308, 0.5657); Ghia -0.117929 at (0.5313, 0.5625)
+Botella and Peyret (1998): psi -0.1189366 at (0.5308, 0.5652)
+

@@ -1,0 +1,30 @@
+Schafer-Turek 2D-2 (Re 100), 440x82 nodes, 20 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.5400, Trt collisions, Bouzidi cylinder wall, dt 3.333e-4 s
+36000 steps to t 12.00 s, 39.4 s wall, 32.9 million node updates per second
+over the last 3 s (8 shedding periods):
+cd_max 3.3803 (reference 3.22..3.24, outside), mean cd 3.3338
+cl_max 1.0149 (reference 0.99..1.01, outside), cl_min -1.0521
+St 0.2988 (reference 0.295..0.305, inside)
+
+Schafer-Turek 2D-2 (Re 100), 440x82 nodes, 20 cells per diameter, u_max 0.05 (Mach 0.087), tau 0.5200, Trt collisions, Bouzidi cylinder wall, dt 1.667e-4 s
+72000 steps to t 12.00 s, 90.1 s wall, 28.8 million node updates per second
+over the last 3 s (8 shedding periods):
+cd_max 3.3822 (reference 3.22..3.24, outside), mean cd 3.3252
+cl_max 1.0053 (reference 0.99..1.01, inside), cl_min -1.0440
+St 0.2998 (reference 0.295..0.305, inside)
+
+Schafer-Turek 2D-2 (Re 100), 440x82 nodes, 20 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.5400, Trt collisions, Staircase cylinder wall, dt 3.333e-4 s
+36000 steps to t 12.00 s, 45.1 s wall, 28.8 million node updates per second
+over the last 3 s (8 shedding periods):
+cd_max 3.4295 (reference 3.22..3.24, outside), mean cd 3.3767
+cl_max 1.0883 (reference 0.99..1.01, outside), cl_min -1.1260
+St 0.2976 (reference 0.295..0.305, inside)
+
+Schafer-Turek 2D-2 (Re 100), 880x164 nodes, 40 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.5800, Trt collisions, Bouzidi cylinder wall, dt 1.667e-4 s
+72000 steps to t 12.00 s, 220.4 s wall, 47.2 million node updates per second
+over the last 3 s (8 shedding periods):
+cd_max 3.2951 (reference 3.22..3.24, outside), mean cd 3.2424
+cl_max 1.0149 (reference 0.99..1.01, outside), cl_min -1.0492
+St 0.3002 (reference 0.295..0.305, inside)
+wrote docs/cylinder_2d2.png
+wrote docs/cylinder_2d2_forces.svg
+

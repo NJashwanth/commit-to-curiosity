@@ -1,0 +1,24 @@
+cavity Re 1000 on 32x32 cells, gamma 0, mg pressure solver
+9856 steps of dt 1.562e-2 to t 154.00, final |du/dt| 1.0e-7, 1.1 s, 2.71 pressure iterations per step, max |div u| 5.1e-11
+centrelines vs Ghia: rms 0.04410, max 0.07131 over 30 points
+primary vortex: psi -0.102482 at (0.5380, 0.5717); Ghia -0.117929 at (0.5313, 0.5625)
+Botella and Peyret (1998): psi -0.1189366 at (0.5308, 0.5652)
+
+cavity Re 1000 on 64x64 cells, gamma 0, mg pressure solver
+18787 steps of dt 7.812e-3 to t 146.77, final |du/dt| 1.0e-7, 6.5 s, 2.29 pressure iterations per step, max |div u| 7.3e-11
+centrelines vs Ghia: rms 0.01156, max 0.01727 over 30 points
+primary vortex: psi -0.113614 at (0.5325, 0.5669); Ghia -0.117929 at (0.5313, 0.5625)
+Botella and Peyret (1998): psi -0.1189366 at (0.5308, 0.5652)
+
+cavity Re 1000 on 128x128 cells, gamma 0, mg pressure solver
+38198 steps of dt 3.815e-3 to t 145.71, final |du/dt| 1.0e-7, 52.1 s, 1.83 pressure iterations per step, max |div u| 2.5e-11
+centrelines vs Ghia: rms 0.00473, max 0.01328 over 30 points
+primary vortex: psi -0.117519 at (0.5312, 0.5657); Ghia -0.117929 at (0.5313, 0.5625)
+Botella and Peyret (1998): psi -0.1189366 at (0.5308, 0.5652)
+
+cavity Re 1000 on 256x256 cells, gamma 0, mg pressure solver
+152303 steps of dt 9.537e-4 to t 145.25, final |du/dt| 1.0e-7, 653.1 s, 1.20 pressure iterations per step, max |div u| 4.4e-10
+centrelines vs Ghia: rms 0.00664, max 0.01714 over 30 points
+primary vortex: psi -0.118578 at (0.5309, 0.5654); Ghia -0.117929 at (0.5313, 0.5625)
+Botella and Peyret (1998): psi -0.1189366 at (0.5308, 0.5652)
+

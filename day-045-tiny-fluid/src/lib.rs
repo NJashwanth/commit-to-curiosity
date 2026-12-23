@@ -6,4 +6,7 @@ pub mod ns;
 pub mod ghia;
 pub mod lbm;
 pub mod lbmcavity;
+pub mod cli;
 pub mod cylinder;
+pub mod png;
+pub mod render;

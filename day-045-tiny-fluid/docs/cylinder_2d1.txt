@@ -1,0 +1,42 @@
+Schafer-Turek 2D-1 (Re 20), 220x41 nodes, 10 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.6000, Trt collisions, Bouzidi cylinder wall, dt 3.333e-3 s
+steady after 21000 steps (t 70.0 s), 9.5 s wall, 19.9 million node updates per second
+cd 5.6525  (reference 5.57..5.59, outside)
+cl 0.00888 (reference 0.0104..0.011, outside)
+dp 0.11155 (reference 0.1172..0.1176, outside)
+
+Schafer-Turek 2D-1 (Re 20), 440x82 nodes, 20 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.7000, Trt collisions, Bouzidi cylinder wall, dt 1.667e-3 s
+steady after 43000 steps (t 71.7 s), 50.0 s wall, 31.0 million node updates per second
+cd 5.6069  (reference 5.57..5.59, outside)
+cl 0.00985 (reference 0.0104..0.011, outside)
+dp 0.11440 (reference 0.1172..0.1176, outside)
+
+Schafer-Turek 2D-1 (Re 20), 880x164 nodes, 40 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.9000, Trt collisions, Bouzidi cylinder wall, dt 8.333e-4 s
+steady after 76000 steps (t 63.3 s), 241.5 s wall, 45.4 million node updates per second
+cd 5.5859  (reference 5.57..5.59, inside)
+cl 0.01063 (reference 0.0104..0.011, inside)
+dp 0.11560 (reference 0.1172..0.1176, outside)
+
+Schafer-Turek 2D-1 (Re 20), 220x41 nodes, 10 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.6000, Trt collisions, Staircase cylinder wall, dt 3.333e-3 s
+steady after 21000 steps (t 70.0 s), 8.2 s wall, 23.1 million node updates per second
+cd 5.7275  (reference 5.57..5.59, outside)
+cl 0.01112 (reference 0.0104..0.011, outside)
+dp 0.11242 (reference 0.1172..0.1176, outside)
+
+Schafer-Turek 2D-1 (Re 20), 440x82 nodes, 20 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.7000, Trt collisions, Staircase cylinder wall, dt 1.667e-3 s
+steady after 43000 steps (t 71.7 s), 40.9 s wall, 38.0 million node updates per second
+cd 5.6569  (reference 5.57..5.59, outside)
+cl 0.01064 (reference 0.0104..0.011, inside)
+dp 0.11500 (reference 0.1172..0.1176, outside)
+
+Schafer-Turek 2D-1 (Re 20), 880x164 nodes, 40 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.9000, Trt collisions, Staircase cylinder wall, dt 8.333e-4 s
+steady after 79000 steps (t 65.8 s), 223.8 s wall, 51.0 million node updates per second
+cd 5.6227  (reference 5.57..5.59, outside)
+cl 0.01142 (reference 0.0104..0.011, outside)
+dp 0.11596 (reference 0.1172..0.1176, outside)
+
+Schafer-Turek 2D-1 (Re 20), 440x82 nodes, 20 cells per diameter, u_max 0.1 (Mach 0.173), tau 0.7000, Bgk collisions, Bouzidi cylinder wall, dt 1.667e-3 s
+steady after 43000 steps (t 71.7 s), 43.5 s wall, 35.7 million node updates per second
+cd 5.6239  (reference 5.57..5.59, outside)
+cl 0.01038 (reference 0.0104..0.011, outside)
+dp 0.11649 (reference 0.1172..0.1176, outside)
+

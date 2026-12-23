@@ -128,7 +128,10 @@ impl Solver {
             Scheme::Euler => h * h / (4.0 * p.nu),
             Scheme::Ab2 => h * h / (8.0 * p.nu),
         };
-        let dt = p.dt.unwrap_or_else(|| p.safety * diff.min(h / speed));
+        // Upwinding adds damping of size gamma |u| / h on the real axis, which
+        // Adams-Bashforth 2 also has to keep inside its stability region.
+        let adv = h / (speed * (1.0 + p.gamma));
+        let dt = p.dt.unwrap_or_else(|| p.safety * diff.min(adv));
         Solver {
             n,
             h,
@@ -348,7 +351,8 @@ impl Solver {
             for i in lo..hi {
                 let pw = if per && i == 0 { self.pr.get(n - 1, j) } else { self.pr.get(i - 1, j) };
                 let new = us.get(i, j) - c * (self.pr.get(i, j) - pw);
-                change = change.max((new - self.u.get(i, j)).abs());
+                let d = (new - self.u.get(i, j)).abs();
+                change = if d.is_nan() || change.is_nan() { f64::NAN } else { change.max(d) };
                 self.u.set(i, j, new);
             }
         }
@@ -356,7 +360,8 @@ impl Solver {
             for i in 0..n {
                 let ps = if per && j == 0 { self.pr.get(i, n - 1) } else { self.pr.get(i, j - 1) };
                 let new = vs.get(i, j) - c * (self.pr.get(i, j) - ps);
-                change = change.max((new - self.v.get(i, j)).abs());
+                let d = (new - self.v.get(i, j)).abs();
+                change = if d.is_nan() || change.is_nan() { f64::NAN } else { change.max(d) };
                 self.v.set(i, j, new);
             }
         }
@@ -532,6 +537,15 @@ mod tests {
             }
             assert!(s.max_divergence() < 1e-6);
         }
+    }
+
+    #[test]
+    fn blow_up_is_reported() {
+        let mut p = Params::cavity(8, 1000.0);
+        p.dt = Some(1.0);
+        let mut s = Solver::new(p);
+        let (_, rate) = s.run_steady(1e-8, 500);
+        assert!(!rate.is_finite());
     }
 
     #[test]

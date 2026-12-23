@@ -1,0 +1,13 @@
+Re 100 (128x128, 69068 steps, 75.6 s)
+centrelines vs Ghia: rms 0.00392, max 0.00921 over 30 points
+primary vortex: psi -0.103446 at (0.6158, 0.7374); Ghia -0.103423 at (0.6172, 0.7344)
+Re 400 (128x128, 38610 steps, 51.4 s)
+centrelines vs Ghia: rms 0.02743, max 0.14998 over 30 points
+primary vortex: psi -0.113494 at (0.5545, 0.6057); Ghia -0.113909 at (0.5547, 0.6055)
+  suspect Ghia entry: v at 0.9063 reads -0.23827, we get -0.38825 (others agree to rms 0.00173)
+without the suspect entries: rms 0.00173, max 0.00517
+Re 1000 (128x128, 38198 steps, 46.8 s)
+centrelines vs Ghia: rms 0.00473, max 0.01328 over 30 points
+primary vortex: psi -0.117519 at (0.5312, 0.5657); Ghia -0.117929 at (0.5313, 0.5625)
+Botella and Peyret (1998): psi -0.1189366 at (0.5308, 0.5652)
+wrote docs/cavity_centrelines.svg
