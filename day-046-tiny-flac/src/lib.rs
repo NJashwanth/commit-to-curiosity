@@ -7,6 +7,7 @@
 //! * [`decode`]: a decoder for every subframe type, stereo mode and bit depth
 //! * [`window`], [`lpc`], [`fixed`], [`rice`]: the encoder's signal models
 //! * [`encode`]: an encoder that follows libFLAC's model search
+//! * [`varblock`]: a variable block size search libFLAC does not do
 
 pub mod bits;
 pub mod decode;
@@ -16,6 +17,7 @@ pub mod format;
 pub mod lpc;
 pub mod md5;
 pub mod rice;
+pub mod varblock;
 pub mod wav;
 pub mod window;
 

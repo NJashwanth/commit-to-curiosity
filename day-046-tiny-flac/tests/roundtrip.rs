@@ -4,7 +4,7 @@
 use tiny_flac::decode::{self, Options, SubKind};
 use tiny_flac::encode::{self, Config};
 use tiny_flac::window::Apodization;
-use tiny_flac::{Audio, Error};
+use tiny_flac::{varblock, Audio, Error};
 
 struct Lcg(u64);
 impl Lcg {
@@ -137,6 +137,26 @@ fn escapes_win_on_flat_noise() {
     cfg.escapes = true;
     let d = roundtrip(&a, &cfg);
     let _ = d;
+}
+
+#[test]
+fn variable_block_sizes() {
+    let mut a = audio(&["sine", "pink"], 30000, 16, 44100);
+    // A transient in the middle rewards short blocks there.
+    for i in 15000..15300 {
+        a.channels[0][i] = if i % 2 == 0 { 30000 } else { -30000 };
+    }
+    let cfg = Config::level(5);
+    let sizes = varblock::choose_sizes(&a, &cfg, 8192, 512).unwrap();
+    assert_eq!(sizes.iter().sum::<usize>(), a.len());
+    assert!(sizes.iter().any(|&s| s < 8192));
+    let e = varblock::encode(&a, &cfg, 8192, 512).unwrap();
+    let d = decode::decode(&e.file, Options::default()).unwrap();
+    assert_eq!(d.audio, a);
+    assert!(d.frames.iter().all(|f| f.header.variable));
+    let fixed = encode::encode(&a, &cfg).unwrap();
+    assert!(e.file.len() < fixed.file.len());
+    assert!(encode::encode_variable(&a, &cfg, &[100]).is_err());
 }
 
 #[test]

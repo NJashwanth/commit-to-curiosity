@@ -1,0 +1,7 @@
+154 s of audio (band, piano, strings); one thread unless the row says otherwise
+                   flac 1.4.3        tflac  tflac/flac
+encode -0              0.23 s       0.53 s    2.29x   (292x real time)
+encode -5              0.42 s       1.05 s    2.51x   (146x real time)
+encode -8              1.04 s       4.55 s    4.38x   (34x real time)
+encode -8, 4 thr       1.00 s       1.81 s    1.82x   (85x real time)
+decode -8 files        0.30 s       0.78 s    2.62x   (197x real time)

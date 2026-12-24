@@ -1,0 +1,25 @@
+file                        -0      -1      -2      -3      -4      -5      -6      -7      -8
+band-44k-16.wav           same    same    same    same    same    same    same    same    same
+chirp-44k-16.wav          same    same    same    same    same    same    same    same    same
+chords-37800-16.wav       same    same    same    same    same    same    same    same    same
+clicks-44k-16.wav         same    same    same    same    same    same    same    same    same
+dual-mono-44k-16.wav      same    same    same    same    same    same    same    same    same
+guitar-22k-16.wav         same    same    same    same    same    same    same    same    same
+one-sample-44k-16.wav     same    same    same    same    same    same    same    same    same
+organ-96k-24.wav          same    same    same    same    same    same    same    DIFF    DIFF
+piano-44k-16.wav          same    same    same    same    same    same    same    same    same
+pink-noise-44k-16.wav     same    same    same    same    same    same    same    same    same
+rails-44k-16.wav          same    same    same    same    same    same    same    same    same
+short-44k-16.wav          same    same    same    same    same    same    same    same    same
+speech-11k-16.wav         same    same    same    same    same    same    same    same    same
+speech-22k-16.wav         same    same    same    same    same    same    same    same    same
+speech-8k-8.wav           same    same    same    same    same    same    same    same    same
+square-88k-24.wav         same    same    same    same    same    same    same    same    same
+strings-48k-24.wav        same    same    same    same    same    same    same    same    same
+tone-mix-51-48k-16.wav    same    same    same    same    same    same    same    same    same
+wasted4-44k-16.wav        same    same    same    same    same    same    same    same    same
+white-noise-48k-24.wav    same    same    same    same    same    same    same    same    same
+
+178 of 180 files byte for byte identical to flac; 51118 of 51120 frames identical
+  organ-96k-24.wav -7: 643/644 frames (flac 7226663 bytes, tflac 7226662 bytes)
+  organ-96k-24.wav -8: 643/644 frames (flac 7225955 bytes, tflac 7225956 bytes)

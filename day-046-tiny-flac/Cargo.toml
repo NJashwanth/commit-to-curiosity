@@ -9,6 +9,10 @@ license = "MIT"
 name = "tiny_flac"
 path = "src/lib.rs"
 
+[[bin]]
+name = "tflac"
+path = "src/bin/tflac.rs"
+
 [dependencies]
 
 [profile.release]
