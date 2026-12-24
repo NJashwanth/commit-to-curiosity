@@ -6,9 +6,11 @@
 //! * [`format`]: STREAMINFO, metadata blocks and frame headers
 //! * [`decode`]: a decoder for every subframe type, stereo mode and bit depth
 //! * [`window`], [`lpc`], [`fixed`], [`rice`]: the encoder's signal models
+//! * [`encode`]: an encoder that follows libFLAC's model search
 
 pub mod bits;
 pub mod decode;
+pub mod encode;
 pub mod fixed;
 pub mod format;
 pub mod lpc;
