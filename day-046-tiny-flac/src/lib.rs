@@ -8,8 +8,10 @@
 
 pub mod bits;
 pub mod decode;
+pub mod fixed;
 pub mod format;
 pub mod md5;
+pub mod rice;
 pub mod wav;
 
 /// Errors from reading or writing streams.
