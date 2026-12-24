@@ -5,14 +5,17 @@
 //! * [`wav`]: a WAV reader and writer (PCM and WAVE_FORMAT_EXTENSIBLE)
 //! * [`format`]: STREAMINFO, metadata blocks and frame headers
 //! * [`decode`]: a decoder for every subframe type, stereo mode and bit depth
+//! * [`window`], [`lpc`], [`fixed`], [`rice`]: the encoder's signal models
 
 pub mod bits;
 pub mod decode;
 pub mod fixed;
 pub mod format;
+pub mod lpc;
 pub mod md5;
 pub mod rice;
 pub mod wav;
+pub mod window;
 
 /// Errors from reading or writing streams.
 #[derive(Debug, Clone, PartialEq, Eq)]
