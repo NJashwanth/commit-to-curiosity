@@ -75,7 +75,7 @@ elif what == "sizes":
         ("tflac -8 --exact", lambda w, o: sh(TFLAC, "encode", w, "-8", "--exact", "-o", o, check=True)),
         ("tflac -8 --escapes", lambda w, o: sh(TFLAC, "encode", w, "-8", "--escapes", "-o", o, check=True)),
         ("tflac -8 --varblock", lambda w, o: sh(TFLAC, "encode", w, "-8", "--varblock", "-o", o, check=True)),
-        ("tflac -8 -e -p --escapes --varblock", lambda w, o: sh(TFLAC, "encode", w, "-8", "-e", "-p", "--escapes", "--varblock", "-o", o, check=True)),
+        ("tflac -8 --escapes --varblock", lambda w, o: sh(TFLAC, "encode", w, "-8", "--escapes", "--varblock", "-o", o, check=True)),
     ]
     sizes = {}
     times = {}
@@ -86,6 +86,7 @@ elif what == "sizes":
             run(wav(f), out)
             times[name] = times.get(name, 0) + time.time() - t
             sizes[(name, f)] = os.path.getsize(out)
+            print(f"  {name} {f}: {sizes[(name, f)]} bytes", file=sys.stderr, flush=True)
             if sh("flac", "-s", "-t", out).returncode:
                 print(f"  flac REJECTS {name} on {f}")
     base = {f: sizes[("flac -8", f)] for f in MUSIC}
