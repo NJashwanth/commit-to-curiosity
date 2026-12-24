@@ -4,8 +4,10 @@
 //! * [`md5`]: MD5, for the STREAMINFO signature
 //! * [`wav`]: a WAV reader and writer (PCM and WAVE_FORMAT_EXTENSIBLE)
 //! * [`format`]: STREAMINFO, metadata blocks and frame headers
+//! * [`decode`]: a decoder for every subframe type, stereo mode and bit depth
 
 pub mod bits;
+pub mod decode;
 pub mod format;
 pub mod md5;
 pub mod wav;
