@@ -1,0 +1,18 @@
+[package]
+name = "tiny-flac"
+version = "0.1.0"
+edition = "2021"
+description = "FLAC from scratch: a decoder for the whole format and an encoder that reproduces libFLAC 1.4.3's output byte for byte"
+license = "MIT"
+
+[lib]
+name = "tiny_flac"
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+debug = false
