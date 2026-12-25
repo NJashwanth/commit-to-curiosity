@@ -7,10 +7,16 @@
 //! matching, and a price-driven optimal parser).
 
 pub mod bits;
+pub mod decode;
+pub mod dict;
 pub mod error;
+pub mod frame;
 pub mod fse;
 pub mod huffman;
 pub mod tables;
 pub mod xxhash;
 
 pub use error::{Error, Result};
+
+pub use decode::decompress;
+pub use dict::Dictionary;
