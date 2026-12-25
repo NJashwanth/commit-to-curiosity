@@ -1,0 +1,22 @@
+[package]
+name = "tiny-zstd"
+version = "0.1.0"
+edition = "2021"
+description = "Zstandard from scratch: a decoder for the whole RFC 8878 format and an encoder whose frames libzstd reads"
+license = "MIT"
+
+[lib]
+name = "tiny_zstd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tzstd"
+path = "src/bin/tzstd.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+debug = false
