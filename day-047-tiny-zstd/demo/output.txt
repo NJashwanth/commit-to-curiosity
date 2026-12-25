@@ -1,0 +1,53 @@
+== 1. tzstd compresses Go's net sources at level 19, libzstd reads it back
+4894720 -> 823665 bytes (5.943x) in 4.180 s, 1.2 MB/s; blocks raw 0 rle 0 compressed 38; 285185 sequences, 77961 literals
+literals: raw 0 rle 0 huffman 37 treeless 1
+LL: predefined 0 rle 0 fse 38 repeat 0
+OF: predefined 0 rle 0 fse 38 repeat 0
+ML: predefined 0 rle 0 fse 30 repeat 8
+input     4894720 bytes  sha256 d80eca3995b9de74
+libzstd decodes tzstd's 823665 bytes to sha256 d80eca3995b9de74
+libzstd 1.6.0 level 19 makes 823835 bytes; tzstd is 0.9998x that
+
+== 2. and the other way: tzstd decodes libzstd's frame
+d80eca3995b9de74 go-net.tar
+d80eca3995b9de74 net.back
+
+== 3. what is inside the frame (the first 3 of its blocks)
+823665 bytes in, 4894720 bytes out, 1 frame(s)
+frame 0 @0: 823665 bytes, window 4894720, content size 4894720, dict id 0, checksum yes, 38 blocks
+  block 0: compressed 25001 -> 131072, literals huffman 7864 -> 5666 bytes (4 stream(s), 11-bit codes), 8103 sequences (LL fse/9 OF fse/8 ML fse/9, 392 repeat offsets)
+  block 1: compressed 24319 -> 131072, literals huffman 3456 -> 2672 bytes (4 stream(s), 11-bit codes), 8611 sequences (LL fse/9 OF fse/8 ML fse/9, 322 repeat offsets)
+  block 2: compressed 18255 -> 131072, literals huffman 2369 -> 1845 bytes (4 stream(s), 11-bit codes), 6324 sequences (LL fse/9 OF fse/8 ML repeat/9, 310 repeat offsets)
+  ...
+  totals: 0 raw, 0 rle, 38 compressed blocks; 285185 sequences (11652 on repeat offsets); 77961 literal bytes, 4816759 matched bytes
+
+== 4. levels 1 to 19 on the same file (sizes, speed, round trip checked)
+level      size   ratio  compress MB/s  decompress MB/s
+    1   1207620   4.053          112.8            299.6
+    2   1151557   4.251           85.6            325.9
+    3   1080817   4.529           65.6            327.8
+    4   1039871   4.707           53.1            347.3
+    5   1029264   4.756           46.2            355.3
+    6    995141   4.919           33.3            371.2
+    7    965628   5.069           20.5            386.2
+    8    958994   5.104           15.5            395.3
+    9    933509   5.243            6.5            361.8
+   10    918318   5.330            3.7            367.8
+   11    910235   5.377            1.9            370.3
+   12    907881   5.391            1.5            350.6
+   13    853041   5.738            2.7            380.1
+   14    833143   5.875            2.4            368.3
+   15    831221   5.889            2.2            366.6
+   16    827984   5.912            1.7            368.4
+   17    826256   5.924            1.6            359.8
+   18    824452   5.937            1.5            370.4
+   19    823665   5.943            1.1            343.9
+
+== 5. a dictionary for small files
+dictionary of 16384 bytes trained by libzstd on 36 files; test file async_test.go, 1129 bytes
+level 19 without a dictionary: 611 bytes; with it: 326 bytes
+round trip with the dictionary: identical
+without it: tzstd: dictionary error: frame needs a dictionary
+
+== 6. damage: one flipped bit in the middle of a checksummed frame
+bad.zst: checksum mismatch: frame says e0170750, content hashes to 6c49a76e
