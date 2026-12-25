@@ -1,0 +1,13 @@
+2000 damaged frames per source; each decoded by tzstd and libzstd
+compute.json l1 {'both reject': 1324, 'both accept, same output': 414, 'only tzstd rejects': 262, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+compute.json l19 {'both reject': 2000, 'both accept, same output': 0, 'only tzstd rejects': 0, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+go-crypto.tar l1 {'both reject': 1113, 'both accept, same output': 531, 'only tzstd rejects': 356, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+go-crypto.tar l19 {'both reject': 2000, 'both accept, same output': 0, 'only tzstd rejects': 0, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+go-net.tar l1 {'both reject': 1214, 'both accept, same output': 519, 'only tzstd rejects': 267, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+go-net.tar l19 {'both reject': 2000, 'both accept, same output': 0, 'only tzstd rejects': 0, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+gofmt.elf l1 {'both reject': 763, 'both accept, same output': 545, 'only tzstd rejects': 692, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+gofmt.elf l19 {'both reject': 2000, 'both accept, same output': 0, 'only tzstd rejects': 0, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+py-stdlib.tar l1 {'both reject': 1255, 'both accept, same output': 456, 'only tzstd rejects': 289, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+py-stdlib.tar l19 {'both reject': 1999, 'both accept, same output': 1, 'only tzstd rejects': 0, 'only libzstd rejects': 0, 'accept, outputs differ': 0}
+
+total: {'both reject': 15668, 'both accept, same output': 2466, 'only tzstd rejects': 1866, 'only libzstd rejects': 0, 'accept, outputs differ': 0}

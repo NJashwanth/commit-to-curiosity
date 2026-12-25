@@ -1,0 +1,6 @@
+151 Go files cut to 4000 bytes (379239 bytes), dictionary of 16384 bytes trained by libzstd on 150 others
+level    tzstd  libzstd tzstd+dict libzstd+dict  read
+    1   165048   158179     121158       122145   yes
+    3   153323   154055     107652       115046   yes
+    9   153075   149713     106855       105636   yes
+   19   148180   147264     102842       102628   yes
