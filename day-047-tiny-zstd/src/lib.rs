@@ -9,10 +9,12 @@
 pub mod bits;
 pub mod decode;
 pub mod dict;
+pub mod encode;
 pub mod error;
 pub mod frame;
 pub mod fse;
 pub mod huffman;
+pub mod matcher;
 pub mod tables;
 pub mod xxhash;
 
@@ -20,3 +22,4 @@ pub use error::{Error, Result};
 
 pub use decode::decompress;
 pub use dict::Dictionary;
+pub use encode::{compress, compress_with, Options};

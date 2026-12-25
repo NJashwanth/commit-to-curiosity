@@ -1,14 +1,17 @@
-//! tzstd: decompress, test and explain Zstandard frames.
+//! tzstd: compress, decompress, test, explain and benchmark Zstandard frames.
 
 use std::io::{Read, Write};
 use std::process::exit;
+use std::time::Instant;
 use tiny_zstd::decode::{self, FrameInfo};
-use tiny_zstd::Dictionary;
+use tiny_zstd::{compress_with, Dictionary, Options};
 
 const USAGE: &str = "usage:
+  tzstd compress   [-1..-22 | --fast=N] [-o OUT] [-D DICT] [--no-check] [--no-dict-id] [--window LOG] [-v] IN
   tzstd decompress [-o OUT] [-D DICT] IN
   tzstd test       [-D DICT] IN...
   tzstd explain    [-D DICT] [--blocks N] IN
+  tzstd bench      [-L FIRST-LAST] IN
 IN or OUT may be - for stdin or stdout.";
 
 fn die(msg: &str) -> ! {
@@ -132,6 +135,45 @@ fn main() {
     };
     let a = parse(&argv[1..]);
     match cmd.as_str() {
+        "compress" | "c" => {
+            let data = read_input(one_file(&a));
+            let opts = Options {
+                level: a.level,
+                checksum: a.check,
+                window_log: a.window,
+                dict_id: a.dict_id,
+            };
+            let t = Instant::now();
+            let (out, st) = compress_with(&data, &opts, a.dict.as_ref());
+            let secs = t.elapsed().as_secs_f64();
+            if a.verbose {
+                eprintln!(
+                    "{} -> {} bytes ({:.3}x) in {:.3} s, {:.1} MB/s; blocks raw {} rle {} compressed {}; {} sequences, {} literals",
+                    data.len(),
+                    out.len(),
+                    data.len() as f64 / out.len() as f64,
+                    secs,
+                    data.len() as f64 / secs / 1e6,
+                    st.blocks[0],
+                    st.blocks[1],
+                    st.blocks[2],
+                    st.sequences,
+                    st.literals
+                );
+                eprintln!(
+                    "literals: raw {} rle {} huffman {} treeless {}",
+                    st.lit_modes[0], st.lit_modes[1], st.lit_modes[2], st.lit_modes[3]
+                );
+                for (k, name) in ["LL", "OF", "ML"].iter().enumerate() {
+                    let m = st.seq_modes[k];
+                    eprintln!(
+                        "{name}: predefined {} rle {} fse {} repeat {}",
+                        m[0], m[1], m[2], m[3]
+                    );
+                }
+            }
+            write_output(a.out.as_deref(), &out);
+        }
         "decompress" | "d" => {
             let src = read_input(one_file(&a));
             let out =
@@ -156,6 +198,31 @@ fn main() {
             let (out, info) =
                 decode::explain(&src, a.dict.as_ref()).unwrap_or_else(|e| die(&e.to_string()));
             explain(&info, out.len(), src.len(), a.blocks);
+        }
+        "bench" | "b" => {
+            let data = read_input(one_file(&a));
+            println!("level      size   ratio  compress MB/s  decompress MB/s");
+            for level in a.range.0..=a.range.1 {
+                let opts = Options {
+                    level,
+                    ..Default::default()
+                };
+                let t = Instant::now();
+                let (c, _) = compress_with(&data, &opts, a.dict.as_ref());
+                let ct = t.elapsed().as_secs_f64();
+                let t = Instant::now();
+                let back = decode::decompress(&c, a.dict.as_ref()).unwrap();
+                let dt = t.elapsed().as_secs_f64();
+                assert!(back == data, "round trip failed at level {level}");
+                let mb = data.len() as f64 / 1e6;
+                println!(
+                    "{level:>5} {:>9} {:>7.3} {:>14.1} {:>16.1}",
+                    c.len(),
+                    data.len() as f64 / c.len() as f64,
+                    mb / ct,
+                    mb / dt
+                );
+            }
         }
         _ => {
             println!("{USAGE}");
