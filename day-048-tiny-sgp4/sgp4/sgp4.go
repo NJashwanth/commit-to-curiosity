@@ -141,7 +141,7 @@ func (s *Satellite) init4(grav Gravity, opsmode byte, satn string, epoch,
 	ao, cosio, cosio2, eccsq, omeosq, posq, rp, rteosq, sinio, con42 :=
 		in.ao, in.cosio, in.cosio2, in.eccsq, in.omeosq, in.posq, in.rp, in.rteosq, in.sinio, in.con42
 
-	s.A = math.Pow(s.NoUnkozai*grav.TuMin, -2.0/3.0)
+	s.A = mPow(s.NoUnkozai*grav.TuMin, -2.0/3.0)
 	s.AltA = s.A*(1.0+s.Ecco) - 1.0
 	s.AltP = s.A*(1.0-s.Ecco) - 1.0
 
@@ -171,8 +171,8 @@ func (s *Satellite) init4(grav Gravity, opsmode byte, satn string, epoch,
 		etasq := s.eta * s.eta
 		eeta := s.Ecco * s.eta
 		psisq := math.Abs(1.0 - etasq)
-		coef := qzms24 * math.Pow(tsi, 4.0)
-		coef1 := coef / math.Pow(psisq, 3.5)
+		coef := qzms24 * mPow(tsi, 4.0)
+		coef1 := coef / mPow(psisq, 3.5)
 		cc2 := coef1 * s.NoUnkozai * (ao*(1.0+1.5*etasq+eeta*
 			(4.0+etasq)) + 0.375*grav.J2*tsi/psisq*s.con41*
 			(8.0+3.0*etasq*(8.0+etasq)))
@@ -187,7 +187,7 @@ func (s *Satellite) init4(grav Gravity, opsmode byte, satn string, epoch,
 				(0.5+2.0*etasq) - grav.J2*tsi/(ao*psisq)*
 				(-3.0*s.con41*(1.0-2.0*eeta+etasq*
 					(1.5-0.5*eeta))+0.75*s.x1mth2*
-					(2.0*etasq-eeta*(1.0+etasq))*math.Cos(2.0*s.ArgPo)))
+					(2.0*etasq-eeta*(1.0+etasq))*mCos(2.0*s.ArgPo)))
 		s.cc5 = 2.0 * coef1 * ao * omeosq * (1.0 + 2.75*
 			(etasq+eeta) + eeta*etasq)
 		cosio4 := cosio2 * cosio2
@@ -203,7 +203,7 @@ func (s *Satellite) init4(grav Gravity, opsmode byte, satn string, epoch,
 		s.nodedot = xhdot1 + (0.5*temp2*(4.0-19.0*cosio2)+
 			2.0*temp3*(3.0-7.0*cosio2))*cosio
 		xpidot := s.argpdot + s.nodedot
-		s.omgcof = s.BStar * cc3 * math.Cos(s.ArgPo)
+		s.omgcof = s.BStar * cc3 * mCos(s.ArgPo)
 		s.xmcof = 0.0
 		if s.Ecco > 1.0e-4 {
 			s.xmcof = -x2o3 * coef * s.BStar / eeta
@@ -217,9 +217,9 @@ func (s *Satellite) init4(grav Gravity, opsmode byte, satn string, epoch,
 			s.xlcof = -0.25 * grav.J3oJ2 * sinio * (3.0 + 5.0*cosio) / temp4
 		}
 		s.aycof = -0.5 * grav.J3oJ2 * sinio
-		delmotemp := 1.0 + s.eta*math.Cos(s.Mo)
+		delmotemp := 1.0 + s.eta*mCos(s.Mo)
 		s.delmo = delmotemp * delmotemp * delmotemp
-		s.sinmao = math.Sin(s.Mo)
+		s.sinmao = mSin(s.Mo)
 		s.x7thm1 = 7.0*cosio2 - 1.0
 
 		// deep space initialisation
@@ -268,10 +268,10 @@ func (s *Satellite) initl(epoch float64) initlOut {
 	o.eccsq = s.Ecco * s.Ecco
 	o.omeosq = 1.0 - o.eccsq
 	o.rteosq = math.Sqrt(o.omeosq)
-	o.cosio = math.Cos(s.Inclo)
+	o.cosio = mCos(s.Inclo)
 	o.cosio2 = o.cosio * o.cosio
 
-	ak := math.Pow(g.Xke/s.NoKozai, x2o3)
+	ak := mPow(g.Xke/s.NoKozai, x2o3)
 	d1 := 0.75 * g.J2 * (3.0*o.cosio2 - 1.0) / (o.rteosq * o.omeosq)
 	del := d1 / (ak * ak)
 	adel := ak * (1.0 - del*del - del*
@@ -279,8 +279,8 @@ func (s *Satellite) initl(epoch float64) initlOut {
 	del = d1 / (adel * adel)
 	s.NoUnkozai = s.NoKozai / (1.0 + del)
 
-	o.ao = math.Pow(g.Xke/s.NoUnkozai, x2o3)
-	o.sinio = math.Sin(s.Inclo)
+	o.ao = mPow(g.Xke/s.NoUnkozai, x2o3)
+	o.sinio = mSin(s.Inclo)
 	po := o.ao * o.omeosq
 	o.con42 = 1.0 - 5.0*o.cosio2
 	s.con41 = -o.con42 - o.cosio2 - o.cosio2
@@ -318,7 +318,7 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 
 	if s.isimp != 1 {
 		delomg := s.omgcof * s.t
-		delmtemp := 1.0 + s.eta*math.Cos(xmdf)
+		delmtemp := 1.0 + s.eta*mCos(xmdf)
 		delm := s.xmcof *
 			(delmtemp*delmtemp*delmtemp -
 				s.delmo)
@@ -329,7 +329,7 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 		t4 := t3 * s.t
 		tempa = tempa - s.d2*t2 - s.d3*t3 -
 			s.d4*t4
-		tempe = tempe + s.BStar*s.cc5*(math.Sin(mm)-
+		tempe = tempe + s.BStar*s.cc5*(mSin(mm)-
 			s.sinmao)
 		templ = templ + s.t3cof*t3 + t4*(s.t4cof+
 			s.t*s.t5cof)
@@ -346,8 +346,8 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 	if nm <= 0.0 {
 		return r, v, sgpErr(2)
 	}
-	am := math.Pow(g.Xke/nm, x2o3) * tempa * tempa
-	nm = g.Xke / math.Pow(am, 1.5)
+	am := mPow(g.Xke/nm, x2o3) * tempa * tempa
+	nm = g.Xke / mPow(am, 1.5)
 	em = em - tempe
 
 	// fix tolerance for error recognition
@@ -369,8 +369,8 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 	s.Am, s.Em, s.Im, s.Om, s.Argpm, s.Mm, s.Nm = am, em, inclm, nodem, argpm, mm, nm
 
 	// lunar-solar periodics
-	sinim := math.Sin(inclm)
-	cosim := math.Cos(inclm)
+	sinim := mSin(inclm)
+	cosim := mCos(inclm)
 	ep := em
 	xincp := inclm
 	argpp := argpm
@@ -392,8 +392,8 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 
 	// long period periodics
 	if s.method == 'd' {
-		sinip = math.Sin(xincp)
-		cosip = math.Cos(xincp)
+		sinip = mSin(xincp)
+		cosip = mCos(xincp)
 		s.aycof = -0.5 * g.J3oJ2 * sinip
 		if math.Abs(cosip+1.0) > 1.5e-12 {
 			s.xlcof = -0.25 * g.J3oJ2 * sinip * (3.0 + 5.0*cosip) / (1.0 + cosip)
@@ -401,9 +401,9 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 			s.xlcof = -0.25 * g.J3oJ2 * sinip * (3.0 + 5.0*cosip) / temp4
 		}
 	}
-	axnl := ep * math.Cos(argpp)
+	axnl := ep * mCos(argpp)
 	temp := 1.0 / (am * (1.0 - ep*ep))
-	aynl := ep*math.Sin(argpp) + temp*s.aycof
+	aynl := ep*mSin(argpp) + temp*s.aycof
 	xl := mp + argpp + nodep + temp*s.xlcof*axnl
 
 	// solve Kepler's equation
@@ -412,8 +412,8 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 	tem5 := 9999.9
 	var sineo1, coseo1 float64
 	for ktr := 1; math.Abs(tem5) >= 1.0e-12 && ktr <= 10; ktr++ {
-		sineo1 = math.Sin(eo1)
-		coseo1 = math.Cos(eo1)
+		sineo1 = mSin(eo1)
+		coseo1 = mCos(eo1)
 		tem5 = 1.0 - coseo1*axnl - sineo1*aynl
 		tem5 = (u - aynl*coseo1 + axnl*sineo1 - eo1) / tem5
 		if math.Abs(tem5) >= 0.95 {
@@ -441,7 +441,7 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 	temp = esine / (1.0 + betal)
 	sinu := am / rl * (sineo1 - aynl - axnl*temp)
 	cosu := am / rl * (coseo1 - axnl + aynl*temp)
-	su := math.Atan2(sinu, cosu)
+	su := mAtan2(sinu, cosu)
 	sin2u := (cosu + cosu) * sinu
 	cos2u := 1.0 - 2.0*sinu*sinu
 	temp = 1.0 / pl
@@ -465,12 +465,12 @@ func (s *Satellite) Propagate(tsince float64) (r, v [3]float64, err error) {
 		1.5*s.con41)/g.Xke
 
 	// orientation vectors
-	sinsu := math.Sin(su)
-	cossu := math.Cos(su)
-	snod := math.Sin(xnode)
-	cnod := math.Cos(xnode)
-	sini := math.Sin(xinc)
-	cosi := math.Cos(xinc)
+	sinsu := mSin(su)
+	cossu := mCos(su)
+	snod := mSin(xnode)
+	cnod := mCos(xnode)
+	sini := mSin(xinc)
+	cosi := mCos(xinc)
 	xmx := -snod * cosi
 	xmy := cnod * cosi
 	ux := xmx*sinsu + cnod*cossu

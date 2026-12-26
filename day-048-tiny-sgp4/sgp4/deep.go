@@ -30,12 +30,12 @@ func (s *Satellite) dscom(epoch, ep, argpp, tc, inclp, nodep, np float64) dscomO
 	var o dscomOut
 	o.nm = np
 	o.em = ep
-	o.snodm = math.Sin(nodep)
-	o.cnodm = math.Cos(nodep)
-	o.sinomm = math.Sin(argpp)
-	o.cosomm = math.Cos(argpp)
-	o.sinim = math.Sin(inclp)
-	o.cosim = math.Cos(inclp)
+	o.snodm = mSin(nodep)
+	o.cnodm = mCos(nodep)
+	o.sinomm = mSin(argpp)
+	o.cosomm = mCos(argpp)
+	o.sinim = mSin(inclp)
+	o.cosim = mCos(inclp)
 	o.emsq = o.em * o.em
 	betasq := 1.0 - o.emsq
 	o.rtemsq = math.Sqrt(betasq)
@@ -44,8 +44,8 @@ func (s *Satellite) dscom(epoch, ep, argpp, tc, inclp, nodep, np float64) dscomO
 	s.peo, s.pinco, s.plo, s.pgho, s.pho = 0, 0, 0, 0, 0
 	o.day = epoch + 18261.5 + tc/1440.0
 	xnodce := math.Mod(4.5236020-9.2422029e-4*o.day, twoPi)
-	stem := math.Sin(xnodce)
-	ctem := math.Cos(xnodce)
+	stem := mSin(xnodce)
+	ctem := mCos(xnodce)
 	zcosil := 0.91375164 - 0.03568096*ctem
 	zsinil := math.Sqrt(1.0 - zcosil*zcosil)
 	zsinhl := 0.089683511 * stem / zsinil
@@ -53,10 +53,10 @@ func (s *Satellite) dscom(epoch, ep, argpp, tc, inclp, nodep, np float64) dscomO
 	o.gam = 5.8351514 + 0.0019443680*o.day
 	zx := 0.39785416 * stem / zsinil
 	zy := zcoshl*ctem + 0.91744867*zsinhl*stem
-	zx = math.Atan2(zx, zy)
+	zx = mAtan2(zx, zy)
 	zx = o.gam + zx - xnodce
-	zcosgl := math.Cos(zx)
-	zsingl := math.Sin(zx)
+	zcosgl := mCos(zx)
+	zsingl := mSin(zx)
 
 	// do solar terms, then lunar terms
 	zcosg := zcosgs
@@ -180,10 +180,10 @@ func (s *Satellite) dpper(t float64, init byte, ep, inclp, nodep, argpp, mp floa
 	if init == 'y' {
 		zm = s.zmos
 	}
-	zf := zm + 2.0*zes*math.Sin(zm)
-	sinzf := math.Sin(zf)
+	zf := zm + 2.0*zes*mSin(zm)
+	sinzf := mSin(zf)
 	f2 := 0.5*sinzf*sinzf - 0.25
-	f3 := -0.5 * sinzf * math.Cos(zf)
+	f3 := -0.5 * sinzf * mCos(zf)
 	ses := s.se2*f2 + s.se3*f3
 	sis := s.si2*f2 + s.si3*f3
 	sls := s.sl2*f2 + s.sl3*f3 + s.sl4*sinzf
@@ -193,10 +193,10 @@ func (s *Satellite) dpper(t float64, init byte, ep, inclp, nodep, argpp, mp floa
 	if init == 'y' {
 		zm = s.zmol
 	}
-	zf = zm + 2.0*zel*math.Sin(zm)
-	sinzf = math.Sin(zf)
+	zf = zm + 2.0*zel*mSin(zm)
+	sinzf = mSin(zf)
 	f2 = 0.5*sinzf*sinzf - 0.25
-	f3 = -0.5 * sinzf * math.Cos(zf)
+	f3 = -0.5 * sinzf * mCos(zf)
 	sel := s.ee2*f2 + s.e3*f3
 	sil := s.xi2*f2 + s.xi3*f3
 	sll := s.xl2*f2 + s.xl3*f3 + s.xl4*sinzf
@@ -216,8 +216,8 @@ func (s *Satellite) dpper(t float64, init byte, ep, inclp, nodep, argpp, mp floa
 		ph = ph - s.pho
 		inclp = inclp + pinc
 		ep = ep + pe
-		sinip := math.Sin(inclp)
-		cosip := math.Cos(inclp)
+		sinip := mSin(inclp)
+		cosip := mCos(inclp)
 
 		// apply periodics directly; the GSFC choice uses the perturbed
 		// inclination for the 0.2 rad test
@@ -229,8 +229,8 @@ func (s *Satellite) dpper(t float64, init byte, ep, inclp, nodep, argpp, mp floa
 			mp = mp + pl
 		} else {
 			// apply periodics with Lyddane modification
-			sinop := math.Sin(nodep)
-			cosop := math.Cos(nodep)
+			sinop := mSin(nodep)
+			cosop := mCos(nodep)
 			alfdp := sinip * sinop
 			betdp := sinip * cosop
 			dalf := ph*cosop + pinc*cosip*sinop
@@ -246,7 +246,7 @@ func (s *Satellite) dpper(t float64, init byte, ep, inclp, nodep, argpp, mp floa
 			dls := pl + pgh - pinc*nodep*sinip
 			xls = xls + dls
 			xnoh := nodep
-			nodep = math.Atan2(alfdp, betdp)
+			nodep = mAtan2(alfdp, betdp)
 			if nodep < 0.0 && s.OpsMode == 'a' {
 				nodep = nodep + twoPi
 			}
@@ -350,7 +350,7 @@ func (s *Satellite) dsinit(o dscomOut, tc, xpidot, eccsq, inclm float64) {
 	if s.irez == 0 {
 		return
 	}
-	aonv := math.Pow(nm/s.Grav.Xke, x2o3)
+	aonv := mPow(nm/s.Grav.Xke, x2o3)
 
 	// geopotential resonance for 12 hour orbits
 	if s.irez == 2 {
@@ -502,30 +502,30 @@ func (s *Satellite) dspace(t, tc, em, argpm, inclm, mm, nodem float64) (float64,
 		// dot terms calculated
 		if s.irez != 2 {
 			// near-synchronous resonance terms
-			xndt = s.del1*math.Sin(s.xli-fasx2) + s.del2*math.Sin(2.0*(s.xli-fasx4)) +
-				s.del3*math.Sin(3.0*(s.xli-fasx6))
+			xndt = s.del1*mSin(s.xli-fasx2) + s.del2*mSin(2.0*(s.xli-fasx4)) +
+				s.del3*mSin(3.0*(s.xli-fasx6))
 			xldot = s.xni + s.xfact
-			xnddt = s.del1*math.Cos(s.xli-fasx2) +
-				2.0*s.del2*math.Cos(2.0*(s.xli-fasx4)) +
-				3.0*s.del3*math.Cos(3.0*(s.xli-fasx6))
+			xnddt = s.del1*mCos(s.xli-fasx2) +
+				2.0*s.del2*mCos(2.0*(s.xli-fasx4)) +
+				3.0*s.del3*mCos(3.0*(s.xli-fasx6))
 			xnddt = xnddt * xldot
 		} else {
 			// near-half-day resonance terms
 			xomi := s.ArgPo + s.argpdot*s.atime
 			x2omi := xomi + xomi
 			x2li := s.xli + s.xli
-			xndt = s.d2201*math.Sin(x2omi+s.xli-g22) + s.d2211*math.Sin(s.xli-g22) +
-				s.d3210*math.Sin(xomi+s.xli-g32) + s.d3222*math.Sin(-xomi+s.xli-g32) +
-				s.d4410*math.Sin(x2omi+x2li-g44) + s.d4422*math.Sin(x2li-g44) +
-				s.d5220*math.Sin(xomi+s.xli-g52) + s.d5232*math.Sin(-xomi+s.xli-g52) +
-				s.d5421*math.Sin(xomi+x2li-g54) + s.d5433*math.Sin(-xomi+x2li-g54)
+			xndt = s.d2201*mSin(x2omi+s.xli-g22) + s.d2211*mSin(s.xli-g22) +
+				s.d3210*mSin(xomi+s.xli-g32) + s.d3222*mSin(-xomi+s.xli-g32) +
+				s.d4410*mSin(x2omi+x2li-g44) + s.d4422*mSin(x2li-g44) +
+				s.d5220*mSin(xomi+s.xli-g52) + s.d5232*mSin(-xomi+s.xli-g52) +
+				s.d5421*mSin(xomi+x2li-g54) + s.d5433*mSin(-xomi+x2li-g54)
 			xldot = s.xni + s.xfact
-			xnddt = s.d2201*math.Cos(x2omi+s.xli-g22) + s.d2211*math.Cos(s.xli-g22) +
-				s.d3210*math.Cos(xomi+s.xli-g32) + s.d3222*math.Cos(-xomi+s.xli-g32) +
-				s.d5220*math.Cos(xomi+s.xli-g52) + s.d5232*math.Cos(-xomi+s.xli-g52) +
-				2.0*(s.d4410*math.Cos(x2omi+x2li-g44)+
-					s.d4422*math.Cos(x2li-g44)+s.d5421*math.Cos(xomi+x2li-g54)+
-					s.d5433*math.Cos(-xomi+x2li-g54))
+			xnddt = s.d2201*mCos(x2omi+s.xli-g22) + s.d2211*mCos(s.xli-g22) +
+				s.d3210*mCos(xomi+s.xli-g32) + s.d3222*mCos(-xomi+s.xli-g32) +
+				s.d5220*mCos(xomi+s.xli-g52) + s.d5232*mCos(-xomi+s.xli-g52) +
+				2.0*(s.d4410*mCos(x2omi+x2li-g44)+
+					s.d4422*mCos(x2li-g44)+s.d5421*mCos(xomi+x2li-g54)+
+					s.d5433*mCos(-xomi+x2li-g54))
 			xnddt = xnddt * xldot
 		}
 		if math.Abs(t-s.atime) < stepp {

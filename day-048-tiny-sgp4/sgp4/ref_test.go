@@ -109,3 +109,17 @@ func TestAgainstReferenceStates(t *testing.T) {
 		t.Errorf("worst difference %g", worst)
 	}
 }
+
+// With correctly rounded sin, cos, atan2 and pow, Go reproduces the
+// reference C++ bit for bit except where glibc itself misrounds.
+func TestAgainstReferenceStatesCorrectlyRounded(t *testing.T) {
+	UseMath(CorrectlyRounded)
+	defer UseMath(GoMath)
+	same, total, worst, wc := compareRef(t)
+	t.Logf("%d of %d states bit for bit equal to the C++; worst difference %.3g km (case %d)", same, total, worst, wc)
+	// the 4 others each hold one cosine that glibc 2.39 rounds the wrong
+	// way (see TestTraceDifferingStates and scripts/check_trace.py)
+	if same < 665 || worst > 1e-11 {
+		t.Errorf("%d same, worst %g", same, worst)
+	}
+}
