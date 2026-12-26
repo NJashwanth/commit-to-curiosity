@@ -1,0 +1,48 @@
+# Catalog study: tiny-sgp4 against the reference C++ (python sgp4 2.27, Vallado's SGP4.cpp, glibc 2.39)
+#
+#   python scripts/make_catalog.py 20000 > /tmp/catalog.tle
+#   python scripts/ref_catalog.py /tmp/catalog.tle /tmp/catalog.ref
+#   go run ./cmd/catstudy /tmp/catalog.tle /tmp/catalog.ref
+#
+# The catalog is synthetic (Celestrak was out of reach from the build machine):
+# 20,000 element sets spread over LEO, eccentric LEO, MEO, GPS-like, Molniya, GEO,
+# GTO and HEO orbits with epochs in 2006, 2015, 2020 and 2026.
+
+reference C++ SatrecArray: 2547 near-earth satellites x 20 instants, 446 ns per propagation
+
+20000 element sets, 9 instants each (minutes from epoch: [-1440 0 90 1440 4320 10080 43200 525960 3.6525e+06])
+
+Go math:
+  class            states    bit for bit     worst km  error codes
+  geo               21600    1858   8.6%     3.04e-07  0 agree, 0 differ
+  gps-like          10800    1214  11.2%     1.43e-09  0 agree, 0 differ
+  gto               14161     687   4.9%     1.42e-05  239 agree, 0 differ
+  heo               14264     750   5.3%     1.45e-04  136 agree, 0 differ
+  leo               67376    8898  13.2%     1.80e-02  4592 agree, 0 differ
+  leo-eccentric     16387    1781  10.9%     8.41e-05  1613 agree, 0 differ
+  meo               14400    1371   9.5%     2.42e-09  0 agree, 0 differ
+  molniya           14398     920   6.4%     9.18e-06  2 agree, 0 differ
+  all              173386   17479  10.1%     1.80e-02  6582 agree, 0 differ
+  worst: 05212 at 525960 min
+  runaway states (|r| over 1e6 km with no error code): 32, 0 bit for bit, worst relative difference 3.00e-03 (02694 at 3.6525e+06 min)
+  decayed states (error 6, vectors still returned): 1346, 107 bit for bit, worst 4.87e-02 km (03978 at 3.6525e+06 min)
+  differences (km): equal 17479, <1e-14 12585, <1e-13 1500, <1e-12 35840, <1e-11 78441, <1e-10 24576, <1e-9 1931, more 1034
+
+correctly rounded:
+  class            states    bit for bit     worst km  error codes
+  geo               21600   21363  98.9%     5.64e-11  0 agree, 0 differ
+  gps-like          10800   10690  99.0%     3.56e-11  0 agree, 0 differ
+  gto               14161   13977  98.7%     2.33e-10  239 agree, 0 differ
+  heo               14264   14050  98.5%     2.04e-08  136 agree, 0 differ
+  leo               67376   66670  99.0%     1.16e-06  4592 agree, 0 differ
+  leo-eccentric     16387   16230  99.0%     4.96e-11  1613 agree, 0 differ
+  meo               14400   14266  99.1%     2.91e-11  0 agree, 0 differ
+  molniya           14398   14197  98.6%     1.33e-09  2 agree, 0 differ
+  all              173386  171443  98.9%     1.16e-06  6582 agree, 0 differ
+  worst: 02563 at 3.6525e+06 min
+  runaway states (|r| over 1e6 km with no error code): 32, 32 bit for bit, worst relative difference 0.00e+00 ()
+  decayed states (error 6, vectors still returned): 1346, 1336 bit for bit, worst 1.36e-12 km (08521 at 43200 min)
+  differences (km): equal 171443, <1e-14 406, <1e-13 32, <1e-12 677, <1e-11 716, <1e-10 95, <1e-9 11, more 6
+
+speed with Go math: 2547 near-earth satellites x 20 instants, 608 ns per propagation
+speed with correctly rounded: 2547 near-earth satellites x 20 instants, 7861 ns per propagation

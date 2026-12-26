@@ -1,0 +1,21 @@
+# Elementary functions: Go's math, glibc 2.39 and crmath against mpmath at 200 bits
+#   go test ./crmath -run CorrectlyRounded -v
+
+of 16000 values: crmath misrounds map[], Go's math map[atan2:1080 cos:873 pow:1899 sin:737], glibc map[atan2:2 cos:1 pow:2 sin:4]
+
+# crmath speed (go test ./crmath -bench .)
+BenchmarkSin-4     	  200000	       403.5 ns/op
+BenchmarkGoSin-4   	  200000	         6.772 ns/op
+BenchmarkPow-4     	  200000	       641.8 ns/op
+
+# Vallado's 669 verification states against the reference C++ (go test ./sgp4 -run States -v)
+43 of 669 states bit for bit equal to the C++; worst difference 1.31e-09 km (case 29)
+665 of 669 states bit for bit equal to the C++; worst difference 5.46e-12 km (case 12)
+
+# The 4 states that still differ, traced call by call
+#   TSGP_TRACE=/tmp/trace.txt go test ./sgp4 -run TraceDiffering
+#   python scripts/check_trace.py /tmp/trace.txt
+# case 8 t 600: cos(5.145029910444153,) glibc 0.41926986087587303 crmath 0.4192698608758731 exact 0.4192698608758731: glibc misrounds
+# case 12 t 1080: cos(1.3775085428870326,) glibc 0.19208648614517293 crmath 0.19208648614517296 exact 0.19208648614517296: glibc misrounds
+# case 23 t 240: cos(-1.3270539592581303,) glibc 0.2413360570982156 crmath 0.24133605709821562 exact 0.24133605709821562: glibc misrounds
+# case 28 t 1320: cos(1.0577242358804784,) glibc 0.49085608949433723 crmath 0.4908560894943372 exact 0.4908560894943372: glibc misrounds
