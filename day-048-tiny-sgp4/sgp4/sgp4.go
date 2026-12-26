@@ -87,7 +87,11 @@ func (s *Satellite) SimplifiedDrag() bool { return s.isimp == 1 }
 // twoline2rv followed by sgp4init does.
 func NewSatellite(t *TLE, grav Gravity, opsmode byte) (*Satellite, error) {
 	jd, jdf := t.Epoch()
-	s := &Satellite{JDEpoch: jd, JDEpochF: jdf}
+	// The TLE prints its epoch to 1e-8 days; days2mdhms and jday leave
+	// float noise below that, which python sgp4's wrapper rounds away
+	// before computing minutes since epoch. The initialisation itself uses
+	// the unrounded value, as twoline2rv does.
+	s := &Satellite{JDEpoch: jd, JDEpochF: math.Round(jdf*1e8) / 1e8}
 	err := s.init4(grav, opsmode, t.SatNum, (jd+jdf)-2433281.5,
 		t.BStar, t.NDot/(xpdotp*1440.0), t.NDDot/(xpdotp*1440.0*1440),
 		t.Ecc, t.ArgP*deg2rad, t.Incl*deg2rad, t.MeanAnomaly*deg2rad,

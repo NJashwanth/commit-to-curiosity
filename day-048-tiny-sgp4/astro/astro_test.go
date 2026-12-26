@@ -25,7 +25,17 @@ var refTLEs = map[string][2]string{
 }
 
 func readRef(t *testing.T, kind string) [][]string {
-	f, err := os.Open("../testdata/ref_astro.txt")
+	var out [][]string
+	for _, f := range readRefFile(t, "../testdata/ref_astro.txt") {
+		if f[0] == kind {
+			out = append(out, f[1:])
+		}
+	}
+	return out
+}
+
+func readRefFile(t *testing.T, path string) [][]string {
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,10 +43,7 @@ func readRef(t *testing.T, kind string) [][]string {
 	var out [][]string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		fs := strings.Fields(sc.Text())
-		if fs[0] == kind {
-			out = append(out, fs[1:])
-		}
+		out = append(out, strings.Fields(sc.Text()))
 	}
 	return out
 }

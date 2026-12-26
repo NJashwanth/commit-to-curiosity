@@ -31,10 +31,26 @@ func TestTraceDifferingStates(t *testing.T) {
 			continue
 		}
 		var log []string
-		mSin = func(x float64) float64 { v := crmath.Sin(x); log = append(log, fmt.Sprintf("sin %v %v", x, v)); return v }
-		mCos = func(x float64) float64 { v := crmath.Cos(x); log = append(log, fmt.Sprintf("cos %v %v", x, v)); return v }
-		mAtan2 = func(y, x float64) float64 { v := crmath.Atan2(y, x); log = append(log, fmt.Sprintf("atan2 %v %v %v", y, x, v)); return v }
-		mPow = func(x, y float64) float64 { v := crmath.Pow(x, y); log = append(log, fmt.Sprintf("pow %v %v %v", x, y, v)); return v }
+		mSin = func(x float64) float64 {
+			v := crmath.Sin(x)
+			log = append(log, fmt.Sprintf("sin %v %v", x, v))
+			return v
+		}
+		mCos = func(x float64) float64 {
+			v := crmath.Cos(x)
+			log = append(log, fmt.Sprintf("cos %v %v", x, v))
+			return v
+		}
+		mAtan2 = func(y, x float64) float64 {
+			v := crmath.Atan2(y, x)
+			log = append(log, fmt.Sprintf("atan2 %v %v %v", y, x, v))
+			return v
+		}
+		mPow = func(x, y float64) float64 {
+			v := crmath.Pow(x, y)
+			log = append(log, fmt.Sprintf("pow %v %v %v", x, y, v))
+			return v
+		}
 		sat, _ := NewSatellite(cases[r.cas].TLE, WGS72, 'i')
 		log = nil
 		pr, pv, _ := sat.Propagate(r.t)

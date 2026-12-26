@@ -1,0 +1,15 @@
+# Made-up element sets for the demo. These are not real satellites:
+# Celestrak was out of reach from the build machine, so the orbits
+# are invented to look like typical ones, with epoch 2026-12-26 12:00 UTC.
+DEMOSAT-1 (made-up elements, ISS-like orbit)
+1 99901U 26999A   26360.50000000  .00012000  00000-0  21000-3 0  9994
+2 99901  51.6390 112.4210 0004570  88.2000 271.9000 15.50103000    14
+DEMOSAT-2 (made-up elements, sun-synchronous orbit)
+1 99902U 26999B   26360.50000000  .00000200  00000-0  35000-4 0  9990
+2 99902  97.4500  70.0000 0011000 100.0000 260.0000 15.19000000    11
+DEMOSAT-3 (made-up elements, geostationary at 80 W)
+1 99903U 26999C   26360.50000000 -.00000150  00000-0  00000-0 0  9994
+2 99903   0.0200  90.0000 0002000 180.0000 285.0000  1.00273000    13
+DEMOSAT-4 (made-up elements, Molniya orbit)
+1 99904U 26999D   26360.50000000  .00000010  00000-0  10000-3 0  9993
+2 99904  63.4000 300.0000 7200000 270.0000  10.0000  2.00600000    17
