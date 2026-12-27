@@ -168,18 +168,21 @@ class TransformerLM(Module):
         return sum(c["k"].nbytes + c["v"].nbytes for c in state if c["k"] is not None)
 
 
-def config_for_budget(vocab_size: int, target_params: int, n_layers: int, n_heads: int = 4,
-                      mlp_ratio: int = 4) -> TransformerConfig:
-    """The Transformer config whose parameter count is closest to ``target_params``."""
+def config_for_budget(vocab_size: int, target_params: int, n_layers: int,
+                      heads=(4, 6), mlp_ratios=(2, 3, 4)) -> TransformerConfig:
+    """The Transformer config (width, heads and MLP ratio, at a fixed depth)
+    whose parameter count is closest to ``target_params``."""
     best = None
-    step = 2 * n_heads
-    for d in range(step, 4097, step):
-        cfg = TransformerConfig(vocab_size, d, n_layers, n_heads, mlp_ratio)
-        n = count_params(cfg)
-        if best is None or abs(n - target_params) < abs(best[0] - target_params):
-            best = (n, cfg)
-        if n > target_params:
-            break
+    for n_heads in heads:
+        step = 2 * n_heads
+        for ratio in mlp_ratios:
+            for d in range(step, 4097, step):
+                cfg = TransformerConfig(vocab_size, d, n_layers, n_heads, ratio)
+                n = count_params(cfg)
+                if best is None or abs(n - target_params) < abs(best[0] - target_params):
+                    best = (n, cfg)
+                if n > target_params:
+                    break
     return best[1]
 
 

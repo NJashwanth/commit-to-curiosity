@@ -80,12 +80,13 @@ def test_param_count_and_budget_match():
     cfg = TransformerConfig(vocab_size=65, d_model=32, n_layers=2, n_heads=4)
     assert count_params(cfg) == TransformerLM(cfg).num_parameters()
     target = 150_000
-    best = config_for_budget(65, target, n_layers=3, n_heads=4)
+    best = config_for_budget(65, target, n_layers=3, heads=(4,))
     n = count_params(best)
-    for d in (best.d_model - 8, best.d_model + 8):
-        other = count_params(TransformerConfig(65, d, 3, 4))
-        assert abs(n - target) <= abs(other - target)
-    assert abs(n - target) / target < 0.1
+    for ratio in (2, 3, 4):
+        for d in range(8, 400, 8):
+            other = count_params(TransformerConfig(65, d, 3, 4, ratio))
+            assert abs(n - target) <= abs(other - target)
+    assert abs(n - target) / target < 0.05
 
 
 def test_attention_step_cache_shapes():
