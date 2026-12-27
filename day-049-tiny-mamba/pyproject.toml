@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiny-mamba"
+version = "0.1.0"
+description = "A selective state space language model (Mamba-style) and a Transformer baseline in NumPy with a minimal reverse-mode autograd"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Jashwanth Neela"}]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+test = ["pytest", "pytest-cov"]
+
+[project.scripts]
+tiny-mamba = "tinymamba.cli:main"
+
+[tool.setuptools]
+packages = ["tinymamba"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["tinymamba"]
