@@ -88,9 +88,9 @@ def test_cli_train_sample_resume_match(tmp_path, text, capsys):
     assert main(["bench", ck, "--seq-lens", "8", "--repeats", "1", "--mode", "recurrent"]) == 0
     assert "parallel" not in capsys.readouterr().out.split("\n", 2)[2]
     assert main(["compare", "--mamba", ck, "--transformer", tf, "--text", text, "--eval-batches", "1",
-                 "--eval-batch-size", "2", "--eval-seq-len", "16", "--gen-contexts", "4", "--gen-tokens", "2"]) == 0
+                 "--eval-batch-size", "2", "--eval-seq-lens", "16,32", "--gen-contexts", "4", "--gen-tokens", "2"]) == 0
     out = capsys.readouterr().out
-    assert "bits/char" in out and "Transformer KV cache" in out
+    assert "loss @32" in out and "bits per character" in out and "Transformer KV cache" in out
 
 
 def test_cli_bench_json_config(capsys):
@@ -102,7 +102,7 @@ def test_cli_bench_json_config(capsys):
 def test_cli_compare_trains_both(text, capsys):
     assert main(["compare", "--text", text, "--steps", "4", "--d-model", "16", "--n-layers", "1",
                  "--d-state", "4", "--batch-size", "2", "--seq-len", "16", "--eval-batches", "1",
-                 "--eval-batch-size", "2", "--eval-seq-len", "16", "--gen-contexts", "4",
+                 "--eval-batch-size", "2", "--eval-seq-lens", "16,32", "--gen-contexts", "4",
                  "--gen-tokens", "1"]) == 0
     out = capsys.readouterr().out
     assert out.count("\nMamba ") == 1 and "Transformer " in out

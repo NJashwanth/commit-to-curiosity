@@ -1,0 +1,106 @@
+== training both models at the same time (2 threads each), 1500 steps of 16 x 128 characters
+(reusing runs/mamba.npz and runs/transformer.npz)
+-- Mamba
+Mamba d_model=96 layers=3 d_state=16 expand=2 d_conv=4 dt_rank=6: 211,104 parameters, 1,003,854 training and 111,540 validation characters
+step   250  train 1.6529  val 1.8272  lr 2.88e-03  |g| 0.58  189s
+step   500  train 1.5787  val 1.6965  lr 2.41e-03  |g| 0.56  405s
+step   750  train 1.3980  val 1.6228  lr 1.73e-03  |g| 0.51  615s
+step  1000  train 1.4913  val 1.5862  lr 1.02e-03  |g| 0.60  796s
+step  1250  train 1.4274  val 1.5699  lr 4.95e-04  |g| 0.60  980s
+step  1500  train 1.3910  val 1.5559  lr 3.00e-04  |g| 0.61  1164s
+saved runs/mamba.npz (step 1500, 1164s this run)
+-- Transformer
+Transformer d_model=84 layers=3 heads=6 mlp_ratio=3: 218,736 parameters, 1,003,854 training and 111,540 validation characters
+step   250  train 1.9905  val 2.0670  lr 2.88e-03  |g| 0.88  116s
+step   500  train 1.7624  val 1.8636  lr 2.41e-03  |g| 0.88  237s
+step   750  train 1.5929  val 1.7399  lr 1.73e-03  |g| 0.75  383s
+step  1000  train 1.6038  val 1.6779  lr 1.02e-03  |g| 0.88  533s
+step  1250  train 1.5461  val 1.6478  lr 4.95e-04  |g| 0.85  662s
+step  1500  train 1.4663  val 1.6215  lr 3.00e-04  |g| 0.81  784s
+saved runs/transformer.npz (step 1500, 784s this run)
+
+== samples (temperature 0.8, seed 1)
+-- Mamba
+ROMEO:
+Yet it new him be enemys, and but valiant from his discourse
+To have begin to the duke of a Villain:
+This duke bride them for hearts, thou art
+To them for his guiltless; but never kind you, oppain'd
+The troop at the dires of heaven.
+There am me in the parce of hate will dreams
+And say you a would be poor longer how a day
+I said on it bow, and more than he braver.
+
+HENRY BOLINGBROKE:
+Since you, de
+
+-- Transformer
+ROMEO:
+Were the son?
+
+COMINIUS:
+No, marry, leave him ships that whan the prodes?
+
+Mastern thing ran heard: good now hast be some.
+
+GLOUCESTER:
+What elder, I'lleat, but prince yourergarencect
+Huntereweck malrecoustay ayeren do Omarchaech WAutrith Lilleeleare leare'
+Here theren sirthth blearesist he yostigh songeverenor roro be y harcharroneerchigreakery.
+
+We hreweardrispener thinory, houtlEONTE ono loul 
+
+== bench: one sequence, wall time and peak NumPy memory per length
+Mamba d_model=96 layers=3 d_state=16 expand=2 d_conv=4 dt_rank=6 (211,104 parameters), batch 1
+seq_len       scan  forward ms  fwd+bwd ms  peak memory  train tok/s
+-------  ---------  ----------  ----------  -----------  -----------
+128       parallel        31.0        59.9      35.7 MB        2,135
+256       parallel        66.7       143.8      70.6 MB        1,780
+512       parallel       149.0       315.7     140.3 MB        1,622
+1024      parallel       432.0       974.7     279.9 MB        1,051
+2048      parallel      1132.8      2244.6     559.0 MB          912
+4096      parallel      2612.8      6045.8       1.1 GB          677
+128      recurrent        11.7        39.3      35.7 MB        3,258
+256      recurrent        21.4        88.6      70.6 MB        2,889
+512      recurrent        57.7       207.2     140.3 MB        2,471
+1024     recurrent       197.8       530.4     279.9 MB        1,931
+2048     recurrent       368.1       870.9     559.0 MB        2,352
+4096     recurrent       597.9      1680.4       1.1 GB        2,437
+context  ms/token    state
+-------  --------  -------
+128          0.25  42.8 KB
+512          0.21  42.8 KB
+2048         0.32  42.8 KB
+4096         0.20  42.8 KB
+
+Transformer d_model=84 layers=3 heads=6 mlp_ratio=3 (218,736 parameters), batch 1
+seq_len      scan  forward ms  fwd+bwd ms  peak memory  train tok/s
+-------  --------  ----------  ----------  -----------  -----------
+128      parallel        14.8        26.8      21.0 MB        4,777
+256      parallel        34.2        68.8      61.4 MB        3,723
+512      parallel        96.0       236.8     205.6 MB        2,162
+1024     parallel       389.3       910.7     747.0 MB        1,124
+2048     parallel      1271.0      3582.3       2.8 GB          572
+4096     parallel      5044.7     13946.7      10.8 GB          294
+context  ms/token     state
+-------  --------  --------
+128          0.47  525.0 KB
+512          0.70    1.7 MB
+2048         1.58    6.7 MB
+4096         3.03   13.2 MB
+
+== compare on the same 20 held-out batches of 16 windows, at the training length and beyond it
+Mamba: Mamba d_model=96 layers=3 d_state=16 expand=2 d_conv=4 dt_rank=6
+Transformer: Transformer d_model=84 layers=3 heads=6 mlp_ratio=3
+
+held-out loss in nats per character (bits per character), by window length
+model         params  steps  train s       loss @128       loss @512      loss @1024  ms/tok @128  ms/tok @1024  ms/tok @4096
+-----------  -------  -----  -------  --------------  --------------  --------------  -----------  ------------  ------------
+Mamba        211,104   1500     1164  1.6038 (2.314)  1.5790 (2.278)  1.5683 (2.263)         0.30          0.30          0.37
+Transformer  218,736   1500      784  1.6670 (2.405)  2.6930 (3.885)  3.1605 (4.560)         0.51          1.39          3.25
+
+context  Mamba state  Transformer KV cache
+-------  -----------  --------------------
+128          42.8 KB              472.5 KB
+1024         42.8 KB                3.3 MB
+4096         42.8 KB               13.2 MB

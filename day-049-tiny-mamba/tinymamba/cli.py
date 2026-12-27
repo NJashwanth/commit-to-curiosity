@@ -142,18 +142,20 @@ def cmd_compare(args) -> int:
     _, va = split_data(ids)
     rows = []
     gen = {}
+    lens = _ints(args.eval_seq_lens)
     for name, model, meta in (("Mamba", mamba, m_meta), ("Transformer", tf, t_meta)):
-        loss = B.eval_loss(model, va, args.eval_batches, args.eval_batch_size, args.eval_seq_len)
+        losses = [B.eval_loss(model, va, args.eval_batches, args.eval_batch_size, n) for n in lens]
         g = B.bench_generate(model, _ints(args.gen_contexts), args.gen_tokens)
         gen[name] = g
         secs = meta["extra"].get("train_seconds", float("nan"))
-        rows.append([name, f"{model.num_parameters():,}", meta["step"], f"{secs:.0f}",
-                     f"{loss:.4f}", f"{loss / math.log(2):.3f}"]
+        rows.append([name, f"{model.num_parameters():,}", meta["step"], f"{secs:.0f}"]
+                    + [f"{x:.4f} ({x / math.log(2):.3f})" for x in losses]
                     + [f"{r['ms_per_token']:.2f}" for r in g])
         print(f"{name}: {B.describe(model)}")
     ctx = _ints(args.gen_contexts)
     print()
-    print(B.table(["model", "params", "steps", "train s", "val loss", "bits/char"]
+    print("held-out loss in nats per character (bits per character), by window length")
+    print(B.table(["model", "params", "steps", "train s"] + [f"loss @{n}" for n in lens]
                   + [f"ms/tok @{c}" for c in ctx], rows))
     print()
     print(B.table(["context", "Mamba state", "Transformer KV cache"],
@@ -230,7 +232,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--seed", type=int, default=0)
     c.add_argument("--eval-batches", type=int, default=20)
     c.add_argument("--eval-batch-size", type=int, default=16)
-    c.add_argument("--eval-seq-len", type=int, default=256)
+    c.add_argument("--eval-seq-lens", default="128,512",
+                   help="window lengths to score; longer than training shows length generalisation")
     c.add_argument("--gen-contexts", default="128,1024")
     c.add_argument("--gen-tokens", type=int, default=16)
     c.set_defaults(fn=cmd_compare)
