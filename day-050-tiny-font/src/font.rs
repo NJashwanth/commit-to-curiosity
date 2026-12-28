@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use crate::error::{FontError, Result};
+use crate::glyf::{parse_glyph, Glyph};
 use crate::reader::slice;
 use crate::tables::cmap::{Cmap, CmapChoice};
 use crate::tables::loca::Loca;
@@ -84,6 +85,11 @@ impl Font {
         let (offset, len) = self.glyf;
         let range = self.loca.range(gid, len)?;
         Ok(&self.data[offset + range.start..offset + range.end])
+    }
+
+    /// The outline of a glyph in font units.
+    pub fn glyph(&self, gid: u16) -> Result<Glyph> {
+        parse_glyph(self.glyph_data(gid)?)
     }
 
     /// Tables whose stored checksum does not match their contents.

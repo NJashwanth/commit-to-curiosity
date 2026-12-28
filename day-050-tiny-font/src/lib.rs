@@ -7,8 +7,10 @@
 
 pub mod error;
 pub mod font;
+pub mod glyf;
 pub mod reader;
 pub mod tables;
 
 pub use error::{FontError, Result};
 pub use font::Font;
+pub use glyf::{Glyph, Point, Segment};
