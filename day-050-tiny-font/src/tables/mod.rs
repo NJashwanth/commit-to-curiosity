@@ -1,5 +1,8 @@
 //! The fixed-layout tables tiny-font needs: the table directory, `head`,
-//! `maxp`, `hhea` and `hmtx`.
+//! `maxp`, `hhea` and `hmtx`, plus the `cmap` and `loca` submodules.
+
+pub mod cmap;
+pub mod loca;
 
 use crate::error::{invalid, FontError, Result};
 use crate::reader::{slice, tag_str, Reader};

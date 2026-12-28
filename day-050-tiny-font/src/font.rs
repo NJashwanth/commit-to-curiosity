@@ -4,6 +4,8 @@ use std::path::Path;
 
 use crate::error::{FontError, Result};
 use crate::reader::slice;
+use crate::tables::cmap::{Cmap, CmapChoice};
+use crate::tables::loca::Loca;
 use crate::tables::{table_checksum, Head, Hhea, Hmtx, Maxp, TableDirectory};
 
 /// A TrueType font held in memory with its tables parsed.
@@ -15,6 +17,10 @@ pub struct Font {
     pub maxp: Maxp,
     pub hhea: Hhea,
     pub hmtx: Hmtx,
+    pub cmap: Cmap,
+    pub cmap_choice: CmapChoice,
+    pub loca: Loca,
+    glyf: (usize, usize),
 }
 
 impl Font {
@@ -37,7 +43,11 @@ impl Font {
         let maxp = Maxp::parse(table(b"maxp")?)?;
         let hhea = Hhea::parse(table(b"hhea")?)?;
         let hmtx = Hmtx::parse(table(b"hmtx")?, hhea.num_h_metrics, maxp.num_glyphs)?;
-        Ok(Font { data, directory, head, maxp, hhea, hmtx })
+        let (cmap, cmap_choice) = Cmap::parse(table(b"cmap")?)?;
+        let loca = Loca::parse(table(b"loca")?, head.index_to_loc_format, maxp.num_glyphs)?;
+        let glyf_rec = directory.find(b"glyf").ok_or(FontError::MissingTable("glyf"))?;
+        let glyf = (glyf_rec.offset as usize, glyf_rec.length as usize);
+        Ok(Font { data, directory, head, maxp, hhea, hmtx, cmap, cmap_choice, loca, glyf })
     }
 
     /// The raw bytes of the font file.
@@ -64,6 +74,18 @@ impl Font {
         self.hmtx.get(gid)
     }
 
+    /// The glyph for a character, or 0 (.notdef).
+    pub fn glyph_index(&self, c: char) -> u16 {
+        self.cmap.glyph_index(c as u32)
+    }
+
+    /// The raw `glyf` bytes of one glyph (empty for blank glyphs).
+    pub fn glyph_data(&self, gid: u16) -> Result<&[u8]> {
+        let (offset, len) = self.glyf;
+        let range = self.loca.range(gid, len)?;
+        Ok(&self.data[offset + range.start..offset + range.end])
+    }
+
     /// Tables whose stored checksum does not match their contents.
     pub fn checksum_mismatches(&self) -> Vec<String> {
         self.directory
@@ -81,6 +103,7 @@ impl Font {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tables::cmap::tests::{ascii_format4, cmap_table};
     use crate::tables::testutil::*;
 
     pub const DEJAVU: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/DejaVuSans.ttf");
@@ -90,7 +113,17 @@ mod tests {
         for _ in 0..2 {
             hmtx.extend_from_slice(&[0x01, 0xf4, 0, 0]);
         }
-        sfnt(&[(b"head", head(1000, 0)), (b"hhea", hhea(800, -200, 0, 2)), (b"hmtx", hmtx), (b"maxp", maxp(2))])
+        let cmap = cmap_table(&[(3, 1, ascii_format4())]);
+        let loca = vec![0, 0, 0, 0, 0, 2];
+        sfnt(&[
+            (b"cmap", cmap),
+            (b"glyf", vec![0; 4]),
+            (b"head", head(1000, 0)),
+            (b"hhea", hhea(800, -200, 0, 2)),
+            (b"hmtx", hmtx),
+            (b"loca", loca),
+            (b"maxp", maxp(2)),
+        ])
     }
 
     #[test]
@@ -100,7 +133,11 @@ mod tests {
         assert_eq!(f.num_glyphs(), 2);
         assert_eq!(f.h_metrics(1), (500, 0));
         assert!(f.table(b"hmtx").is_some());
-        assert!(f.table(b"glyf").is_none());
+        assert!(f.table(b"kern").is_none());
+        assert_eq!(f.glyph_index('a'), 1);
+        assert_eq!(f.glyph_data(0).unwrap(), &[] as &[u8]);
+        assert_eq!(f.glyph_data(1).unwrap(), &[0u8, 0, 0, 0]);
+        assert!(f.glyph_data(2).is_err());
         assert!(f.checksum_mismatches().is_empty());
         assert!(f.data().len() > 100);
     }
@@ -109,6 +146,11 @@ mod tests {
     fn missing_tables_are_named() {
         let font = sfnt(&[(b"head", head(1000, 0))]);
         assert_eq!(Font::from_bytes(font).unwrap_err(), FontError::MissingTable("maxp"));
+        let mut no_glyf = tiny();
+        // Rename the glyf table so it can't be found.
+        let at = no_glyf.windows(4).position(|w| w == b"glyf").unwrap();
+        no_glyf[at..at + 4].copy_from_slice(b"gly_");
+        assert_eq!(Font::from_bytes(no_glyf).unwrap_err(), FontError::MissingTable("glyf"));
     }
 
     #[test]
@@ -121,6 +163,40 @@ mod tests {
         assert_eq!(f.hhea.descender, -483);
         assert_eq!(f.directory.tables.len(), 20);
         assert!(f.checksum_mismatches().is_empty(), "{:?}", f.checksum_mismatches());
+        assert_eq!(f.cmap_choice, CmapChoice { platform: 0, encoding: 4, format: 12 });
+        assert_eq!(f.glyph_index('A'), 36);
+        assert_eq!(f.glyph_index(' '), 3);
+        assert_eq!(f.glyph_index('\u{E9}'), 171);
+        assert!(f.glyph_data(f.glyph_index(' ')).unwrap().is_empty());
+        assert!(!f.glyph_data(f.glyph_index('g')).unwrap().is_empty());
+        assert!(f.glyph_data(6253).is_err());
+    }
+
+    #[test]
+    fn dejavu_format4_and_format12_agree_on_the_bmp() {
+        let f = Font::open(DEJAVU).unwrap();
+        let data = f.table(b"cmap").unwrap();
+        // The (3, 1) subtable is format 4; find it and compare every BMP code.
+        let mut r = crate::reader::Reader::new(data);
+        r.skip(2).unwrap();
+        let n = r.u16().unwrap();
+        let mut f4 = None;
+        for _ in 0..n {
+            let (p, e, off) = (r.u16().unwrap(), r.u16().unwrap(), r.u32().unwrap() as usize);
+            if (p, e) == (3, 1) {
+                f4 = Some(Cmap::parse_format4(&data[off..]).unwrap());
+            }
+        }
+        let f4 = f4.unwrap();
+        for c in 0..0xffffu32 {
+            assert_eq!(f4.glyph_index(c), f.cmap.glyph_index(c), "U+{c:04X}");
+        }
+        // Old Italic letter A (U+10300) lives past the BMP, only in format 12
+        // (FreeType maps it to glyph 5373 too).
+        assert_eq!(f.cmap.glyph_index(0x10300), 5373);
+        assert_eq!(f.cmap.glyph_index(0x1F643), 5920);
+        assert_eq!(f4.glyph_index(0x10300), 0);
+        assert!(f.cmap.mapped_count() > 5000);
     }
 
     #[test]
