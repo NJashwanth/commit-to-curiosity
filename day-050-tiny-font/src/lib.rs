@@ -1,0 +1,11 @@
+//! tiny-font: a TrueType parser and anti-aliased text rasterizer written
+//! from scratch, with no font crates.
+//!
+//! The pipeline is: font file bytes -> tables -> glyph outline (points with
+//! on/off-curve flags) -> quadratic Bezier segments -> flattened line
+//! segments in pixel space -> exact signed-area coverage -> 8-bit pixels.
+
+pub mod error;
+pub mod reader;
+
+pub use error::{FontError, Result};

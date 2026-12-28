@@ -1,0 +1,13 @@
+[package]
+name = "tiny-font"
+version = "0.1.0"
+edition = "2021"
+authors = ["Jashwanth Neela"]
+license = "MIT"
+description = "A from-scratch TrueType parser and anti-aliased text rasterizer with no font crates"
+repository = "https://github.com/NJashwanth/commit-to-curiosity"
+
+[dependencies]
+
+[profile.release]
+debug = false
