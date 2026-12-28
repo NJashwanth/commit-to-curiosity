@@ -6,6 +6,9 @@
 //! segments in pixel space -> exact signed-area coverage -> 8-bit pixels.
 
 pub mod error;
+pub mod font;
 pub mod reader;
+pub mod tables;
 
 pub use error::{FontError, Result};
+pub use font::Font;
