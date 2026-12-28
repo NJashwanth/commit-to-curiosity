@@ -5,9 +5,11 @@
 //! on/off-curve flags) -> quadratic Bezier segments -> flattened line
 //! segments in pixel space -> exact signed-area coverage -> 8-bit pixels.
 
+pub mod cli;
 pub mod error;
 pub mod font;
 pub mod glyf;
+pub mod image;
 pub mod layout;
 pub mod outline;
 pub mod raster;
