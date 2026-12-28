@@ -6,6 +6,7 @@
 //! segments in pixel space -> exact signed-area coverage -> 8-bit pixels.
 
 pub mod cli;
+pub mod compare;
 pub mod error;
 pub mod font;
 pub mod glyf;

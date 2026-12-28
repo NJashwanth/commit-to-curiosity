@@ -2,6 +2,7 @@
 
 use std::io::Write;
 
+use crate::compare::{compare, report};
 use crate::error::{FontError, Result};
 use crate::font::Font;
 use crate::image::save;
@@ -15,10 +16,13 @@ usage:
   tiny-font glyph FONT CHAR [--size PX] [--out FILE.pgm|.png] [--raw]
   tiny-font render FONT TEXT [--size PX] [--out FILE.png|.pgm] [--padding PX] [--no-kern] [--raw]
   tiny-font sheet FONT [--size PX] [--out FILE.png|.pgm] [--raw]
+  tiny-font compare FONT [--size PX] [--refs DIR] [--glyphs]
 
 CHAR is a character, U+XXXX or gid:N. Images are dark ink on white unless
 --raw, which writes coverage (255 = fully inside the glyph). Without --out,
-glyph prints the bitmap as text.";
+glyph prints the bitmap as text. compare reads FreeType reference bitmaps from
+DIR/size-PX (default reference/) and reports pixel errors; --glyphs lists
+every glyph.";
 
 /// Parsed flags shared by the commands.
 #[derive(Debug, Default)]
@@ -29,6 +33,8 @@ struct Opts {
     padding: Option<usize>,
     no_kern: bool,
     raw: bool,
+    refs: Option<String>,
+    glyphs: bool,
 }
 
 fn usage(msg: impl std::fmt::Display) -> FontError {
@@ -50,6 +56,8 @@ fn parse_opts(args: &[String]) -> Result<Opts> {
                 let v = value("--padding")?;
                 o.padding = Some(v.parse().map_err(|_| usage(format!("--padding {v:?} is not a whole number")))?);
             }
+            "--refs" => o.refs = Some(value("--refs")?),
+            "--glyphs" => o.glyphs = true,
             "--no-kern" => o.no_kern = true,
             "--raw" => o.raw = true,
             s if s.starts_with("--") => return Err(usage(format!("unknown option {s}"))),
@@ -111,6 +119,14 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<()> {
             let path = opts.out.clone().unwrap_or_else(|| format!("{cmd}.png"));
             save(&finish(&b, opts.raw), &path)?;
             writeln!(out, "wrote {path} ({}x{} px, {size} px/em)", b.width, b.height).map_err(w)
+        }
+        "compare" => {
+            need(1)?;
+            let font = Font::open(&opts.positional[0])?;
+            let size = opts.size.unwrap_or(24.0);
+            let dir = std::path::Path::new(opts.refs.as_deref().unwrap_or("reference")).join(format!("size-{size}"));
+            let results = compare(&font, &dir, size)?;
+            write!(out, "{}", report(&results, size, opts.glyphs)).map_err(w)
         }
         "help" | "--help" | "-h" => writeln!(out, "{USAGE}").map_err(w),
         other => Err(usage(format!("unknown command {other:?}"))),

@@ -1,0 +1,72 @@
+$ tiny-font info fonts/DejaVuSans.ttf
+fonts/DejaVuSans.ttf
+  tables      20 (all checksums match)
+               FFTM GDEF GPOS GSUB MATH OS/2 cmap cvt  fpgm gasp glyf head hhea hmtx kern loca maxp name post prep
+  units/em    2048
+  glyphs      6253 (2607 compound, 63 blank)
+  bbox        x -2090..3673, y -948..2524
+  loca        long (32-bit)
+  cmap        platform 0 encoding 4 format 12, 5918 code points
+  hhea        ascender 1901, descender -483, line gap 0, line height 2384, 6238 h-metrics
+  kern        2727 pairs
+  'A'         glyph 36: advance 1401, lsb 16, 2 contours, 11 points
+  'g'         glyph 74: advance 1300, lsb 113, 2 contours, 41 points
+  'é'         glyph 171: advance 1260, lsb 113, 3 contours, 32 points, 2 components
+
+$ tiny-font glyph fonts/DejaVuSans.ttf g --size 64 --out demo/g.pgm
+glyph 74: 32x50 px at 64 px/em, left 3 top 36, advance 1300 lsb 113 (font units)
+wrote demo/g.pgm
+
+$ tiny-font glyph fonts/DejaVuSans.ttf 8 --size 14
+glyph 27: 8x12 px at 14 px/em, left 0 top 11, advance 1303 lsb 139 (font units)
+   --:  
+ :%%#%%.
+ *#   %+
+ #+   **
+ =%. :%-
+  +@@@= 
+ =%-:=@-
+ @=   +%
+ @=   =%
+ ##. .%*
+ .#@%@#.
+   .:.  
+
+$ tiny-font render fonts/DejaVuSans.ttf "Hello, curiosity!" --size 32 --out demo/hello.png
+wrote demo/hello.png (267x54 px, 32 px/em)
+
+$ tiny-font render fonts/DejaVuSans.ttf "AVATAR WAVE Type" --size 40 --out demo/kerned.png
+wrote demo/kerned.png (399x63 px, 40 px/em)
+$ tiny-font render fonts/DejaVuSans.ttf "AVATAR WAVE Type" --size 40 --no-kern --out demo/unkerned.png
+wrote demo/unkerned.png (421x63 px, 40 px/em)
+
+$ tiny-font sheet fonts/DejaVuSans.ttf --size 24 --out demo/sheet.png
+wrote demo/sheet.png (267x212 px, 24 px/em)
+
+$ tiny-font compare fonts/DejaVuSans.ttf --size 12
+107 glyphs at 12 px/em, 6299 pixels, against FreeType unhinted grayscale
+  exact           max  13  mean 1.411  identical 51.1%  within 1 70.7%
+  FreeType model  max  11  mean 0.269  identical 74.0%  within 1 99.5%
+  worst glyph (exact): U+0044 D with max 13
+
+$ tiny-font compare fonts/DejaVuSans.ttf --size 24
+107 glyphs at 24 px/em, 22838 pixels, against FreeType unhinted grayscale
+  exact           max  21  mean 0.670  identical 72.0%  within 1 86.5%
+  FreeType model  max  11  mean 0.195  identical 81.2%  within 1 99.7%
+  worst glyph (exact): U+0033 3 with max 21
+
+$ tiny-font compare fonts/DejaVuSans.ttf --size 48
+107 glyphs at 48 px/em, 85159 pixels, against FreeType unhinted grayscale
+  exact           max  22  mean 0.450  identical 83.7%  within 1 90.0%
+  FreeType model  max   5  mean 0.112  identical 89.2%  within 1 99.8%
+  worst glyph (exact): U+0036 6 with max 22
+
+$ tiny-font compare fonts/DejaVuSans.ttf --size 24 --glyphs  (worst 8 by exact max)
+3      U+0033          21  1.51           1  0.12
+8      U+0038          17  2.33           1  0.15
+œ      U+0153          16  1.27           8  0.26
+ö      U+00F6          16  0.80           5  0.25
+o      U+006F          16  0.98           1  0.21
+G      U+0047          15  0.86           1  0.16
+ä      U+00E4          14  1.21           5  0.27
+m      U+006D          14  1.20           1  0.23
