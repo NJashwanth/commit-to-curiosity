@@ -8,6 +8,7 @@
 pub mod error;
 pub mod font;
 pub mod glyf;
+pub mod layout;
 pub mod outline;
 pub mod raster;
 pub mod reader;

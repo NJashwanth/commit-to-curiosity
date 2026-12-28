@@ -6,6 +6,7 @@ use crate::error::{FontError, Result};
 use crate::glyf::{load_glyph, Glyph};
 use crate::reader::slice;
 use crate::tables::cmap::{Cmap, CmapChoice};
+use crate::tables::kern::Kern;
 use crate::tables::loca::Loca;
 use crate::tables::{table_checksum, Head, Hhea, Hmtx, Maxp, TableDirectory};
 
@@ -21,6 +22,8 @@ pub struct Font {
     pub cmap: Cmap,
     pub cmap_choice: CmapChoice,
     pub loca: Loca,
+    /// Kerning pairs (empty if the font has no `kern` table).
+    pub kern: Kern,
     glyf: (usize, usize),
 }
 
@@ -48,7 +51,11 @@ impl Font {
         let loca = Loca::parse(table(b"loca")?, head.index_to_loc_format, maxp.num_glyphs)?;
         let glyf_rec = directory.find(b"glyf").ok_or(FontError::MissingTable("glyf"))?;
         let glyf = (glyf_rec.offset as usize, glyf_rec.length as usize);
-        Ok(Font { data, directory, head, maxp, hhea, hmtx, cmap, cmap_choice, loca, glyf })
+        let kern = match directory.find(b"kern") {
+            Some(_) => Kern::parse(table(b"kern")?)?,
+            None => Kern::default(),
+        };
+        Ok(Font { data, directory, head, maxp, hhea, hmtx, cmap, cmap_choice, loca, kern, glyf })
     }
 
     /// The raw bytes of the font file.
@@ -140,6 +147,7 @@ mod tests {
         assert_eq!(f.h_metrics(1), (500, 0));
         assert!(f.table(b"hmtx").is_some());
         assert!(f.table(b"kern").is_none());
+        assert!(f.kern.is_empty());
         assert_eq!(f.glyph_index('a'), 1);
         assert_eq!(f.glyph_data(0).unwrap(), &[] as &[u8]);
         assert_eq!(f.glyph_data(1).unwrap(), &[0u8, 0, 0, 0]);
@@ -176,6 +184,7 @@ mod tests {
         assert!(f.glyph_data(f.glyph_index(' ')).unwrap().is_empty());
         assert!(!f.glyph_data(f.glyph_index('g')).unwrap().is_empty());
         assert!(f.glyph_data(6253).is_err());
+        assert_eq!(f.kern.len(), 2727);
     }
 
     #[test]

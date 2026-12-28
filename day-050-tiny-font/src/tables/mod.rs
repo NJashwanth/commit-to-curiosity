@@ -2,6 +2,7 @@
 //! `maxp`, `hhea` and `hmtx`, plus the `cmap` and `loca` submodules.
 
 pub mod cmap;
+pub mod kern;
 pub mod loca;
 
 use crate::error::{invalid, FontError, Result};
