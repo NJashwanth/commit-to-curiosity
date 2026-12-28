@@ -16,6 +16,22 @@ const REPEAT: u8 = 0x08;
 const X_SAME_OR_POSITIVE: u8 = 0x10;
 const Y_SAME_OR_POSITIVE: u8 = 0x20;
 
+// Compound glyph component flags.
+const ARG_1_AND_2_ARE_WORDS: u16 = 0x0001;
+const ARGS_ARE_XY_VALUES: u16 = 0x0002;
+const WE_HAVE_A_SCALE: u16 = 0x0008;
+const MORE_COMPONENTS: u16 = 0x0020;
+const WE_HAVE_AN_X_AND_Y_SCALE: u16 = 0x0040;
+const WE_HAVE_A_TWO_BY_TWO: u16 = 0x0080;
+const SCALED_COMPONENT_OFFSET: u16 = 0x0800;
+const UNSCALED_COMPONENT_OFFSET: u16 = 0x1000;
+
+/// Compound glyphs may nest; deeper than this is treated as a loop.
+pub const MAX_COMPONENT_DEPTH: usize = 16;
+/// A cap on the points a compound glyph may collect, so a hostile font
+/// that reuses components exponentially cannot exhaust memory.
+pub const MAX_POINTS: usize = 1 << 20;
+
 /// A point in font units (f64 so compound transforms stay exact enough).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
@@ -205,7 +221,123 @@ pub fn contour_segments(contour: &[Point]) -> Vec<Segment> {
     segs
 }
 
-/// Decode any glyph: an empty slice is a blank glyph (like the space).
+/// A component's 2x2 transform `[a c; b d]` and offset.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transform {
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+impl Transform {
+    pub const IDENTITY: Transform = Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, dx: 0.0, dy: 0.0 };
+
+    /// The 2x2 part only (no offset).
+    pub fn linear(&self, x: f64, y: f64) -> (f64, f64) {
+        (self.a * x + self.c * y, self.b * x + self.d * y)
+    }
+
+    pub fn apply(&self, p: Point) -> Point {
+        let (x, y) = self.linear(p.x, p.y);
+        Point::new(x + self.dx, y + self.dy, p.on)
+    }
+}
+
+/// Load a glyph, simple or compound. `fetch` returns the raw `glyf` bytes
+/// of any glyph id, so components can be loaded recursively.
+pub fn load_glyph<'a>(gid: u16, fetch: &dyn Fn(u16) -> Result<&'a [u8]>) -> Result<Glyph> {
+    load(gid, fetch, 0)
+}
+
+fn load<'a>(gid: u16, fetch: &dyn Fn(u16) -> Result<&'a [u8]>, depth: usize) -> Result<Glyph> {
+    if depth > MAX_COMPONENT_DEPTH {
+        return Err(invalid(format!("compound glyph nesting is deeper than {MAX_COMPONENT_DEPTH} (a loop?)")));
+    }
+    let data = fetch(gid)?;
+    if data.is_empty() {
+        return Ok(Glyph::default());
+    }
+    let h = parse_header(data)?;
+    if h.num_contours >= 0 {
+        return parse_simple(data);
+    }
+    let mut glyph = Glyph { x_min: h.x_min, y_min: h.y_min, x_max: h.x_max, y_max: h.y_max, ..Glyph::default() };
+    let mut r = Reader::at(data, 10);
+    loop {
+        let flags = r.u16()?;
+        let component = r.u16()?;
+        let words = flags & ARG_1_AND_2_ARE_WORDS != 0;
+        let xy = flags & ARGS_ARE_XY_VALUES != 0;
+        let (arg1, arg2): (i32, i32) = match (words, xy) {
+            (true, true) => (r.i16()? as i32, r.i16()? as i32),
+            (true, false) => (r.u16()? as i32, r.u16()? as i32),
+            (false, true) => (r.i8()? as i32, r.i8()? as i32),
+            (false, false) => (r.u8()? as i32, r.u8()? as i32),
+        };
+        let mut t = Transform::IDENTITY;
+        if flags & WE_HAVE_A_SCALE != 0 {
+            t.a = r.f2dot14()?;
+            t.d = t.a;
+        } else if flags & WE_HAVE_AN_X_AND_Y_SCALE != 0 {
+            t.a = r.f2dot14()?;
+            t.d = r.f2dot14()?;
+        } else if flags & WE_HAVE_A_TWO_BY_TWO != 0 {
+            t.a = r.f2dot14()?;
+            t.b = r.f2dot14()?;
+            t.c = r.f2dot14()?;
+            t.d = r.f2dot14()?;
+        }
+
+        let child = load(component, fetch, depth + 1)?;
+        let mut transformed: Vec<Contour> =
+            child.contours.iter().map(|c| c.iter().map(|&p| t.apply(p)).collect()).collect();
+
+        let (dx, dy) = if xy {
+            let (x, y) = (arg1 as f64, arg2 as f64);
+            // Offsets are unscaled unless the font asks otherwise (the
+            // Microsoft rule, which FreeType follows).
+            if flags & SCALED_COMPONENT_OFFSET != 0 && flags & UNSCALED_COMPONENT_OFFSET == 0 {
+                t.linear(x, y)
+            } else {
+                (x, y)
+            }
+        } else {
+            // Point matching: move the component so its point arg2 lands on
+            // point arg1 of what has been assembled so far.
+            let parent = glyph.contours.iter().flatten().nth(arg1 as usize).copied();
+            let child_pt = transformed.iter().flatten().nth(arg2 as usize).copied();
+            match (parent, child_pt) {
+                (Some(p), Some(c)) => (p.x - c.x, p.y - c.y),
+                _ => {
+                    return Err(invalid(format!(
+                        "component {component} matches points {arg1} and {arg2}, which do not exist"
+                    )))
+                }
+            }
+        };
+        for contour in &mut transformed {
+            for p in contour.iter_mut() {
+                p.x += dx;
+                p.y += dy;
+            }
+        }
+        if glyph.num_points() + child.num_points() > MAX_POINTS {
+            return Err(invalid(format!("compound glyph {gid} has more than {MAX_POINTS} points")));
+        }
+        glyph.contours.extend(transformed);
+        glyph.components += 1;
+        if flags & MORE_COMPONENTS == 0 {
+            break;
+        }
+    }
+    Ok(glyph)
+}
+
+/// Decode a glyph that is known to be simple or blank. Compound glyphs
+/// need [`load_glyph`], which can fetch their components.
 pub fn parse_glyph(data: &[u8]) -> Result<Glyph> {
     if data.is_empty() {
         return Ok(Glyph::default());
@@ -214,7 +346,7 @@ pub fn parse_glyph(data: &[u8]) -> Result<Glyph> {
     if h.num_contours >= 0 {
         parse_simple(data)
     } else {
-        Err(FontError::Unsupported("compound glyphs".into()))
+        Err(FontError::Unsupported("a compound glyph needs load_glyph to fetch its components".into()))
     }
 }
 
@@ -373,6 +505,150 @@ pub(crate) mod tests {
         zero.extend_from_slice(&[0; 8]);
         zero.extend_from_slice(&[0, 0]);
         assert!(parse_glyph(&zero).unwrap().is_empty());
+    }
+
+    /// A compound glyph from (flags, component, arg1, arg2, scale words).
+    pub fn encode_compound(parts: &[(u16, u16, i32, i32, Vec<i16>)]) -> Vec<u8> {
+        let mut out = vec![0xff, 0xff];
+        out.extend_from_slice(&[0; 8]);
+        for (i, (flags, gid, a1, a2, scales)) in parts.iter().enumerate() {
+            let mut f = *flags;
+            if i + 1 < parts.len() {
+                f |= MORE_COMPONENTS;
+            }
+            out.extend_from_slice(&f.to_be_bytes());
+            out.extend_from_slice(&gid.to_be_bytes());
+            if f & ARG_1_AND_2_ARE_WORDS != 0 {
+                out.extend_from_slice(&(*a1 as i16).to_be_bytes());
+                out.extend_from_slice(&(*a2 as i16).to_be_bytes());
+            } else {
+                out.push(*a1 as u8);
+                out.push(*a2 as u8);
+            }
+            for s in scales {
+                out.extend_from_slice(&s.to_be_bytes());
+            }
+        }
+        out
+    }
+
+    /// A little glyph store: glyph id -> bytes.
+    fn store(glyphs: Vec<Vec<u8>>) -> impl Fn(u16) -> Result<&'static [u8]> {
+        let leaked: &'static [Vec<u8>] = Box::leak(glyphs.into_boxed_slice());
+        move |gid| leaked.get(gid as usize).map(|v| v.as_slice()).ok_or_else(|| invalid(format!("no glyph {gid}")))
+    }
+
+    fn pts(g: &Glyph) -> Vec<(f64, f64)> {
+        g.contours.iter().flatten().map(|p| (p.x, p.y)).collect()
+    }
+
+    #[test]
+    fn compound_offsets_with_byte_and_word_args() {
+        let sq = encode_simple(&[square()]);
+        let comp = encode_compound(&[
+            (ARGS_ARE_XY_VALUES, 0, -5, 7, vec![]),
+            (ARGS_ARE_XY_VALUES | ARG_1_AND_2_ARE_WORDS, 0, 1000, -2000, vec![]),
+        ]);
+        let fetch = store(vec![sq, comp]);
+        let g = load_glyph(1, &fetch).unwrap();
+        assert_eq!(g.components, 2);
+        assert_eq!(g.contours.len(), 2);
+        let p = pts(&g);
+        assert_eq!(p[0], (-5.0, 7.0));
+        assert_eq!(p[2], (95.0, 107.0));
+        assert_eq!(p[4], (1000.0, -2000.0));
+        // load_glyph also loads simple and blank glyphs.
+        assert_eq!(load_glyph(0, &fetch).unwrap().num_points(), 4);
+        assert!(parse_glyph(fetch(1).unwrap()).is_err());
+    }
+
+    #[test]
+    fn compound_scales_and_two_by_two() {
+        let sq = encode_simple(&[square()]);
+        let half = 0x2000i16; // 0.5 in 2.14
+        let comp = encode_compound(&[
+            (ARGS_ARE_XY_VALUES | WE_HAVE_A_SCALE, 0, 0, 0, vec![half]),
+            (ARGS_ARE_XY_VALUES | WE_HAVE_AN_X_AND_Y_SCALE, 0, 0, 0, vec![0x4000, -0x4000]),
+            // A 90 degree rotation [0 -1; 1 0] in reading order a, b, c, d.
+            (ARGS_ARE_XY_VALUES | WE_HAVE_A_TWO_BY_TWO, 0, 0, 0, vec![0, 0x4000, -0x4000, 0]),
+        ]);
+        let fetch = store(vec![sq, comp]);
+        let g = load_glyph(1, &fetch).unwrap();
+        let p = pts(&g);
+        assert_eq!(&p[0..4], &[(0.0, 0.0), (0.0, 50.0), (50.0, 50.0), (50.0, 0.0)]);
+        assert_eq!(&p[4..8], &[(0.0, 0.0), (0.0, -100.0), (100.0, -100.0), (100.0, 0.0)]);
+        // x' = a x + c y = -y, y' = b x + d y = x.
+        assert_eq!(&p[8..12], &[(0.0, 0.0), (-100.0, 0.0), (-100.0, 100.0), (0.0, 100.0)]);
+    }
+
+    #[test]
+    fn scaled_component_offsets() {
+        let sq = encode_simple(&[square()]);
+        let comp = encode_compound(&[
+            (ARGS_ARE_XY_VALUES | WE_HAVE_A_SCALE | SCALED_COMPONENT_OFFSET, 0, 40, 20, vec![0x2000]),
+            (ARGS_ARE_XY_VALUES | WE_HAVE_A_SCALE, 0, 40, 20, vec![0x2000]),
+            (ARGS_ARE_XY_VALUES | WE_HAVE_A_SCALE | SCALED_COMPONENT_OFFSET | UNSCALED_COMPONENT_OFFSET, 0, 40, 20, vec![0x2000]),
+        ]);
+        let fetch = store(vec![sq, comp]);
+        let p = pts(&load_glyph(1, &fetch).unwrap());
+        assert_eq!(p[0], (20.0, 10.0));
+        assert_eq!(p[4], (40.0, 20.0));
+        assert_eq!(p[8], (40.0, 20.0));
+    }
+
+    #[test]
+    fn point_matching_and_nesting() {
+        let sq = encode_simple(&[square()]);
+        let tri = encode_simple(&[vec![(0, 0, true), (10, 30, true), (20, 0, true)]]);
+        // Put the triangle's apex (its point 1) on the square's point 2 (100, 100).
+        let matched = encode_compound(&[(ARGS_ARE_XY_VALUES, 0, 0, 0, vec![]), (0, 1, 2, 1, vec![])]);
+        // A compound of a compound, shifted.
+        let nested = encode_compound(&[(ARGS_ARE_XY_VALUES, 2, 1, 1, vec![])]);
+        let missing = encode_compound(&[(ARGS_ARE_XY_VALUES, 0, 0, 0, vec![]), (0, 1, 9, 0, vec![])]);
+        let fetch = store(vec![sq, tri, matched, nested, missing]);
+        let g = load_glyph(2, &fetch).unwrap();
+        let p = pts(&g);
+        assert_eq!(p[5], (100.0, 100.0));
+        assert_eq!(p[4], (90.0, 70.0));
+        let n = load_glyph(3, &fetch).unwrap();
+        assert_eq!(pts(&n)[5], (101.0, 101.0));
+        assert_eq!(n.components, 1);
+        assert!(load_glyph(4, &fetch).unwrap_err().to_string().contains("do not exist"));
+    }
+
+    #[test]
+    fn compound_loops_and_bad_components() {
+        // Glyph 0 uses itself.
+        let looped = encode_compound(&[(ARGS_ARE_XY_VALUES, 0, 0, 0, vec![])]);
+        let missing = encode_compound(&[(ARGS_ARE_XY_VALUES, 9, 0, 0, vec![])]);
+        let fetch = store(vec![looped, missing.clone()]);
+        assert!(load_glyph(0, &fetch).unwrap_err().to_string().contains("deeper"));
+        assert!(load_glyph(1, &fetch).unwrap_err().to_string().contains("no glyph 9"));
+        for n in 10..missing.len() {
+            let fetch = store(vec![encode_simple(&[square()]), missing[..n].to_vec()]);
+            assert!(load_glyph(1, &fetch).is_err(), "length {n}");
+        }
+    }
+
+    #[test]
+    fn exponential_compounds_are_capped() {
+        // Each level uses the previous one four times: 4^k copies of 4 points.
+        let mut glyphs = vec![encode_simple(&[square()])];
+        for level in 0..10u16 {
+            let parts: Vec<_> = (0..4).map(|i| (ARGS_ARE_XY_VALUES, level, i, i, vec![])).collect();
+            glyphs.push(encode_compound(&parts));
+        }
+        let fetch = store(glyphs);
+        let err = load_glyph(10, &fetch).map(|g| g.num_points());
+        assert!(matches!(err, Err(ref e) if e.to_string().contains("points")), "{err:?}");
+        assert_eq!(load_glyph(5, &fetch).map(|g| g.num_points()), Ok(4 << 10));
+    }
+
+    #[test]
+    fn transforms() {
+        let t = Transform { a: 2.0, b: 0.0, c: 1.0, d: 3.0, dx: 5.0, dy: -1.0 };
+        assert_eq!(t.apply(Point::new(1.0, 1.0, false)), Point::new(8.0, 2.0, false));
+        assert_eq!(Transform::IDENTITY.apply(Point::new(4.0, 2.0, true)), Point::new(4.0, 2.0, true));
     }
 
     #[test]

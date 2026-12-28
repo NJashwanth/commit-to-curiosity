@@ -1,7 +1,7 @@
 //! Every outline tiny-font decodes must match FreeType's unscaled outline
 //! point for point (reference/make_outlines.py made the file).
 
-use tiny_font::{Font, FontError};
+use tiny_font::Font;
 
 const FONT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/DejaVuSans.ttf");
 const OUTLINES: &str = include_str!("data/freetype_outlines.txt");
@@ -43,15 +43,12 @@ fn outlines_match_freetype() {
     for e in expected() {
         let c = char::from_u32(e.code).unwrap();
         assert_eq!(font.glyph_index(c), e.gid, "{c}");
-        let glyph = match font.glyph(e.gid) {
-            Ok(g) => g,
-            Err(FontError::Unsupported(_)) => {
-                compound += 1;
-                continue;
-            }
-            Err(err) => panic!("{c}: {err}"),
-        };
-        simple += 1;
+        let glyph = font.glyph(e.gid).unwrap_or_else(|err| panic!("{c}: {err}"));
+        if glyph.components > 0 {
+            compound += 1;
+        } else {
+            simple += 1;
+        }
         let mut ends = Vec::new();
         let mut n = 0;
         for contour in &glyph.contours {
@@ -63,7 +60,31 @@ fn outlines_match_freetype() {
         assert_eq!(points, e.points, "points of {c}");
     }
     assert_eq!(simple + compound, 107);
-    assert!(simple >= 90, "only {simple} simple glyphs");
+    assert_eq!(compound, 6, "compound glyphs among the reference characters");
+}
+
+#[test]
+fn accented_letters_are_compounds() {
+    let font = Font::open(FONT).unwrap();
+    let e_acute = font.glyph(font.glyph_index('\u{e9}')).unwrap();
+    let e = font.glyph(font.glyph_index('e')).unwrap();
+    assert_eq!(e_acute.components, 2);
+    // The base letter comes through untouched, then the accent.
+    assert_eq!(e_acute.contours[..2], e.contours[..]);
+    assert_eq!(e_acute.contours.len(), 3);
+}
+
+#[test]
+fn every_glyph_in_the_font_loads() {
+    let font = Font::open(FONT).unwrap();
+    let mut compounds = 0;
+    for gid in 0..font.num_glyphs() {
+        let g = font.glyph(gid).unwrap_or_else(|e| panic!("glyph {gid}: {e}"));
+        if g.components > 0 {
+            compounds += 1;
+        }
+    }
+    assert!(compounds > 500, "{compounds}");
 }
 
 #[test]
