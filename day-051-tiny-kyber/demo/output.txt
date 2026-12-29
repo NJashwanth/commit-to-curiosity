@@ -1,0 +1,41 @@
+== ML-KEM-512 ==
+ML-KEM-512: wrote $work/alice.pk (800 bytes) and $work/alice.sk (1632 bytes)
+ML-KEM-512: wrote $work/ct.bin (768 bytes)
+shared secret D24EBDF0BCC3EE75ADCA65BC12DE36F76F3FD5CCAF992B0A0AC4EF1A4C3C2AD6
+shared secret D24EBDF0BCC3EE75ADCA65BC12DE36F76F3FD5CCAF992B0A0AC4EF1A4C3C2AD6
+
+== ML-KEM-768 ==
+ML-KEM-768: wrote $work/alice.pk (1184 bytes) and $work/alice.sk (2400 bytes)
+ML-KEM-768: wrote $work/ct.bin (1088 bytes)
+shared secret 3B208581E5C98649AA801BE2B1024B59721ACECE353E31DC5A257EF6138847A3
+shared secret 3B208581E5C98649AA801BE2B1024B59721ACECE353E31DC5A257EF6138847A3
+
+== ML-KEM-1024 ==
+ML-KEM-1024: wrote $work/alice.pk (1568 bytes) and $work/alice.sk (3168 bytes)
+ML-KEM-1024: wrote $work/ct.bin (1568 bytes)
+shared secret 5B23BE3BCA4E9EEA8B87C34AF81815DF73040FB6DF07714ED0EF257C3F0AE684
+shared secret 5B23BE3BCA4E9EEA8B87C34AF81815DF73040FB6DF07714ED0EF257C3F0AE684
+
+== NIST ACVP vectors ==
+decapsulation          ML-KEM-1024   10 passed   0 failed
+decapsulation          ML-KEM-512    10 passed   0 failed
+decapsulation          ML-KEM-768    10 passed   0 failed
+decapsulationKeyCheck  ML-KEM-1024   10 passed   0 failed
+decapsulationKeyCheck  ML-KEM-512    10 passed   0 failed
+decapsulationKeyCheck  ML-KEM-768    10 passed   0 failed
+encapsulation          ML-KEM-1024   25 passed   0 failed
+encapsulation          ML-KEM-512    25 passed   0 failed
+encapsulation          ML-KEM-768    25 passed   0 failed
+encapsulationKeyCheck  ML-KEM-1024   10 passed   0 failed
+encapsulationKeyCheck  ML-KEM-512    10 passed   0 failed
+encapsulationKeyCheck  ML-KEM-768    10 passed   0 failed
+keyGen                 ML-KEM-1024   25 passed   0 failed
+keyGen                 ML-KEM-512    25 passed   0 failed
+keyGen                 ML-KEM-768    25 passed   0 failed
+total 240 passed, 0 failed
+
+== bench (2000 iterations per operation) ==
+set              keygen/s     encaps/s     decaps/s
+ML-KEM-512          29195        28407        23914
+ML-KEM-768          19236        17810        15407
+ML-KEM-1024         11778        11896        10527
