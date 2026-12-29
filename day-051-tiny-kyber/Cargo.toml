@@ -1,0 +1,16 @@
+[package]
+name = "tiny-kyber"
+version = "0.1.0"
+edition = "2021"
+authors = ["Jashwanth Neela"]
+license = "MIT"
+description = "ML-KEM (FIPS 203, Kyber) from scratch: NTT over Z_3329, CBD and rejection sampling, K-PKE and the Fujisaki-Okamoto transform"
+repository = "https://github.com/NJashwanth/commit-to-curiosity"
+
+[dependencies]
+
+[profile.release]
+debug = false
+
+[profile.test]
+opt-level = 2
