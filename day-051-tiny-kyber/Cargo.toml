@@ -8,6 +8,7 @@ description = "ML-KEM (FIPS 203, Kyber) from scratch: NTT over Z_3329, CBD and r
 repository = "https://github.com/NJashwanth/commit-to-curiosity"
 
 [dependencies]
+sha3 = "0.10"
 
 [profile.release]
 debug = false
