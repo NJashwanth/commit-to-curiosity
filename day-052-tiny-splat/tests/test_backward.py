@@ -7,8 +7,9 @@ import numpy as np
 import pytest
 import torch
 
+from conftest import make_camera, make_scene
 from tiny_splat.backward import composite_backward
-from tiny_splat.raster import TILE, composite_tile
+from tiny_splat.raster import TILE, composite_tile, render, tile_pixels
 
 
 def torch_composite(pix, mean2d, conic, opacity, colors, bg):
@@ -89,3 +90,18 @@ def test_composite_backward_with_early_termination():
     assert rel_err(do, to.grad.numpy()) < 1e-10
     assert rel_err(dc, tc.grad.numpy()) < 1e-10
     assert np.all(do[~out["valid"].any(0)] == 0)   # terminated Gaussians get nothing
+
+
+def test_cached_and_replayed_backward_agree(scene, camera):
+    r = render(scene, camera, keep=True)
+    k = next(iter(r.tiles))
+    s, e = r.starts[k], r.starts[k + 1]
+    idx = r.order[s:e]
+    pix, _ = tile_pixels(k, camera.width, camera.height)
+    p = r.proj
+    args = (np.ones((len(pix), 3)), pix, p.mean2d[idx], p.conic[idx], scene.opacities[idx],
+            r.colors[idx], r.background)
+    a = composite_backward(*args)
+    b = composite_backward(*args, out=r.tiles[k])
+    for x, y in zip(a, b):
+        assert np.allclose(x, y)
