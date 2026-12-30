@@ -100,3 +100,17 @@ def sh_to_color(sh: np.ndarray, means: np.ndarray, campos: np.ndarray,
     clamped = raw < 0
     color = np.where(clamped, 0.0, raw)
     return color, {"B": B, "D": D, "d": d, "norm": norm, "clamped": clamped, "K": K}
+
+
+def sh_backward(dcolor: np.ndarray, sh: np.ndarray, cache: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Gradients of the loss with respect to SH coefficients and means."""
+    g = np.where(cache["clamped"], 0.0, dcolor)
+    K = cache["K"]
+    dsh = np.zeros_like(sh)
+    dsh[:, :K, :] = cache["B"][:, :, None] * g[:, None, :]
+    # dL/d(unit dir) = sum_k (sh_k . g) dB_k/dd
+    w = np.einsum("nkc,nc->nk", sh[:, :K, :], g)
+    ddir = np.einsum("nk,nkj->nj", w, cache["D"])
+    d = cache["d"]
+    dmeans = (ddir - d * np.sum(ddir * d, axis=1, keepdims=True)) / cache["norm"]
+    return dsh, dmeans

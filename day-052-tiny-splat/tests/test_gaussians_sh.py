@@ -106,3 +106,27 @@ def test_dc_round_trip_and_clamp():
     coeffs[0, 0] = -10
     color, cache = sh.sh_to_color(coeffs, np.zeros((1, 3)), np.array([0, 0, 3.0]), 0)
     assert np.all(color == 0) and cache["clamped"].all()
+
+
+@pytest.mark.parametrize("degree", [0, 1, 2, 3])
+def test_sh_backward_matches_autograd(degree):
+    rng = np.random.default_rng(10 + degree)
+    n = 25
+    coeffs = rng.normal(0, 0.5, (n, 16, 3))
+    means = rng.normal(size=(n, 3))
+    campos = np.array([3.0, -1.0, 2.0])
+    up = rng.normal(size=(n, 3))
+    color, cache = sh.sh_to_color(coeffs, means, campos, degree)
+    dsh, dmeans = sh.sh_backward(up, coeffs, cache)
+
+    tc = torch.tensor(coeffs, requires_grad=True)
+    tm = torch.tensor(means, requires_grad=True)
+    v = tm - torch.tensor(campos)
+    dirs = v / v.norm(dim=1, keepdim=True)
+    B = sh_basis(dirs, degree)
+    col = torch.clamp(torch.einsum("nk,nkc->nc", B, tc[:, :B.shape[1]]) + 0.5, min=0)
+    assert np.allclose(color, col.detach().numpy())
+    (col * torch.tensor(up)).sum().backward()
+    assert np.allclose(dsh, tc.grad.numpy(), atol=1e-12)
+    ref = tm.grad.numpy() if tm.grad is not None else np.zeros_like(means)
+    assert np.allclose(dmeans, ref, atol=1e-12)
