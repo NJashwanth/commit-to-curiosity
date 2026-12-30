@@ -1,5 +1,6 @@
 """The 3DGS optimization loop: render a random training view, compute
-(1 - 0.2) L1 + 0.2 D-SSIM, backpropagate by hand and take an Adam step."""
+(1 - 0.2) L1 + 0.2 D-SSIM, backpropagate by hand, take an Adam step, and
+every so often densify, prune and reset opacities."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import numpy as np
 from .adam import Adam, exp_lr
 from .backward import render_backward
 from .data import View, load_split
+from .densify import DensifyStats, densify_and_prune, prune_only, reset_opacity
 from .gaussians import Gaussians, random_init
 from .losses import loss_and_grad, psnr, ssim
 from .raster import render
@@ -62,6 +64,7 @@ def train(scene_dir, out_dir, cfg: TrainConfig, log=print) -> tuple[Gaussians, l
     lrs = {"means": cfg.lr_means * extent, "log_scales": cfg.lr_scales, "quats": cfg.lr_quats,
            "opacity_logits": cfg.lr_opacity, "sh": sh_lr}
     opt = Adam(g.params(), lrs)
+    stats = DensifyStats.zeros(len(g))
     history = []
     t0 = time.perf_counter()
     order = []
@@ -74,8 +77,24 @@ def train(scene_dir, out_dir, cfg: TrainConfig, log=print) -> tuple[Gaussians, l
         r = render(g, view.camera, sh_degree=degree, keep=True, dtype=np.float32)
         loss, dimg = loss_and_grad(r.image, view.image, cfg.lambda_dssim)
         grads = render_backward(dimg, g, view.camera, r)
+        if it < cfg.densify_until:
+            stats.add(grads["mean2d"], r.proj.radius, r.proj.radius > 0,
+                      view.camera.width, view.camera.height)
         g.set_params(opt.step(g.params(), grads))
 
+        if it < cfg.densify_until:
+            if it > cfg.densify_from and it % cfg.densify_every == 0:
+                size = 20 if it > cfg.opacity_reset_every else None
+                g, rep = densify_and_prune(g, opt, stats, cfg.grad_threshold, extent, rng,
+                                           cfg.percent_dense, max_screen_radius=size,
+                                           max_gaussians=cfg.max_gaussians)
+                stats = DensifyStats.zeros(len(g))
+                log(f"  densify @ {it}: +{rep['cloned']} cloned, {rep['split']} split, "
+                    f"-{rep['pruned']} pruned -> {rep['total']}")
+            if it % cfg.opacity_reset_every == 0 or it == cfg.densify_from:
+                reset_opacity(g, opt)
+        elif it % cfg.densify_every == 0:
+            g = prune_only(g, opt)
 
         if it % cfg.log_every == 0 or it == 1 or it == cfg.iters:
             el = time.perf_counter() - t0

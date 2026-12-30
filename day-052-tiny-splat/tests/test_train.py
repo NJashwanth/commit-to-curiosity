@@ -22,13 +22,14 @@ def test_scene_extent(small_scene):
                       1.1 * np.linalg.norm(centers - centers.mean(0), axis=1).max())
 
 
-def test_training_reduces_loss(small_scene, tmp_path):
+def test_training_reduces_loss_and_densifies(small_scene, tmp_path):
     cfg = TrainConfig(iters=80, n_init=300, sh_every=30, densify_from=10, densify_until=60,
                       densify_every=10, opacity_reset_every=40, log_every=10,
                       grad_threshold=0.00005, max_gaussians=2000)
     logs = []
     g, hist = train(small_scene, tmp_path / "run", cfg, log=logs.append)
     assert hist[-1]["loss"] < 0.6 * hist[0]["loss"]
+    assert any("densify" in line for line in logs)
     assert hist[-1]["sh_degree"] == 2
     h, info = load_run(tmp_path / "run")
     assert len(h) == len(g) and info["sh_degree"] == 2
