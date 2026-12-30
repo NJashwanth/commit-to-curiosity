@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiny-splat"
+version = "0.1.0"
+description = "3D Gaussian Splatting trainer and renderer from scratch in NumPy, with a hand-derived backward pass"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Jashwanth Neela"}]
+requires-python = ">=3.10"
+dependencies = ["numpy==2.6.0", "pillow==13.0.0"]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0", "pytest-cov==7.1.0", "torch==2.16.0"]
+
+[project.scripts]
+tiny-splat = "tiny_splat.cli:main"
+
+[tool.setuptools]
+packages = ["tiny_splat"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["tiny_splat"]
+omit = ["tiny_splat/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
