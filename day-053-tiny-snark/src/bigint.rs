@@ -164,6 +164,85 @@ pub fn to_be_bytes(a: &U256) -> [u8; 32] {
     out
 }
 
+/// Arbitrary-length helpers (little-endian limb vectors) for big exponents
+/// such as (p^12 - 1) / r in tests and in the pairing.
+pub fn mul_vec(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut out = vec![0u64; a.len() + b.len()];
+    for (i, &x) in a.iter().enumerate() {
+        let mut carry = 0u128;
+        for (j, &y) in b.iter().enumerate() {
+            let s = out[i + j] as u128 + x as u128 * y as u128 + carry;
+            out[i + j] = s as u64;
+            carry = s >> 64;
+        }
+        out[i + b.len()] = carry as u64;
+    }
+    trim(out)
+}
+
+pub fn sub_small_vec(a: &[u64], d: u64) -> Vec<u64> {
+    let mut out = a.to_vec();
+    let mut borrow = d;
+    for limb in out.iter_mut() {
+        let (v, b) = limb.overflowing_sub(borrow);
+        *limb = v;
+        borrow = b as u64;
+        if borrow == 0 {
+            break;
+        }
+    }
+    assert_eq!(borrow, 0, "underflow");
+    trim(out)
+}
+
+/// Exact or floor division of a limb vector by another (schoolbook binary
+/// long division; only used on a handful of constants).
+pub fn div_vec(a: &[u64], d: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    let nbits = a.len() * 64;
+    let mut q = vec![0u64; a.len()];
+    let mut r: Vec<u64> = vec![0u64; d.len() + 1];
+    for i in (0..nbits).rev() {
+        // r = 2r + bit
+        let mut carry = (a[i / 64] >> (i % 64)) & 1;
+        for limb in r.iter_mut() {
+            let nc = *limb >> 63;
+            *limb = (*limb << 1) | carry;
+            carry = nc;
+        }
+        if cmp_vec(&r, d) != std::cmp::Ordering::Less {
+            let mut borrow = 0u64;
+            for k in 0..r.len() {
+                let dk = if k < d.len() { d[k] } else { 0 };
+                let (v1, b1) = r[k].overflowing_sub(dk);
+                let (v2, b2) = v1.overflowing_sub(borrow);
+                r[k] = v2;
+                borrow = (b1 || b2) as u64;
+            }
+            q[i / 64] |= 1 << (i % 64);
+        }
+    }
+    (trim(q), trim(r))
+}
+
+fn cmp_vec(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
+    let n = a.len().max(b.len());
+    for i in (0..n).rev() {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        if x != y {
+            return x.cmp(&y);
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+fn trim(mut v: Vec<u64>) -> Vec<u64> {
+    while v.len() > 1 && *v.last().unwrap() == 0 {
+        v.pop();
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,5 +285,19 @@ mod tests {
         assert_eq!(window(&a, 254, 4), 0b11);
         assert_eq!(div_small(&[7, 0, 0, 0], 2), ([3, 0, 0, 0], 1));
         assert!(mul_small_add(&a, 2, 0).is_none());
+    }
+
+    #[test]
+    fn vector_helpers() {
+        let a = [u64::MAX, 5];
+        let b = [3u64, 0, 0];
+        let m = mul_vec(&a, &b);
+        let (q, r) = div_vec(&m, &b);
+        assert_eq!(q, vec![u64::MAX, 5]);
+        assert_eq!(r, vec![0]);
+        let (q, r) = div_vec(&sub_small_vec(&m, 1), &[3]);
+        assert_eq!(r, vec![2]);
+        assert_eq!(q, sub_small_vec(&[u64::MAX, 5], 1));
+        assert_eq!(sub_small_vec(&[0, 1], 1), vec![u64::MAX]);
     }
 }
