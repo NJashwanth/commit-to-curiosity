@@ -1,6 +1,6 @@
-target/
-keys/
-proof.json
-public.json
+/target/
+/keys/
+/proof.json
+/public.json
 *.profraw
 lcov.info

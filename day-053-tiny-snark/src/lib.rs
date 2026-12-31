@@ -10,3 +10,6 @@ pub mod poly;
 pub mod r1cs;
 pub mod qap;
 pub mod groth16;
+pub mod mimc;
+pub mod io;
+pub mod cli;

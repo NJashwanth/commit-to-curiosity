@@ -148,6 +148,15 @@ macro_rules! mont_field {
                 out
             }
 
+            /// The modulus as 32 little-endian bytes (snarkjs file headers).
+            pub fn modulus_le_bytes() -> [u8; 32] {
+                let mut out = [0u8; 32];
+                for i in 0..4 {
+                    out[8 * i..8 * i + 8].copy_from_slice(&Self::MODULUS[i].to_le_bytes());
+                }
+                out
+            }
+
             pub fn from_le_bytes(b: &[u8]) -> Option<Self> {
                 if b.len() != 32 {
                     return None;
@@ -314,6 +323,8 @@ mont_field!(
 );
 
 impl Fr {
+    pub const MODULUS_DEC: &'static str =
+        "21888242871839275222246405745257275088548364400416034343698204186575808495617";
     /// r - 1 = 2^28 * t with t odd.
     pub const TWO_ADICITY: u32 = 28;
     /// A generator of the whole multiplicative group Fr*.
@@ -400,6 +411,7 @@ mod tests {
         )
         .is_none());
         assert_eq!(Fr::from_u64(12345).to_dec(), "12345");
+        assert_eq!(crate::bigint::from_dec(Fr::MODULUS_DEC).unwrap(), Fr::MODULUS);
         assert_eq!(format!("{}", Fr::from_u64(7)), "7");
         assert_eq!(format!("{:?}", Fp::from_u64(7)), "Fp(7)");
         assert_eq!(Fr::from_i64(-1), -Fr::ONE);
