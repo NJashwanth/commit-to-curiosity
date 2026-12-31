@@ -3,3 +3,5 @@
 pub mod bigint;
 pub mod field;
 pub mod tower;
+pub mod curve;
+pub mod eip;

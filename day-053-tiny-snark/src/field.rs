@@ -95,7 +95,7 @@ macro_rules! mont_field {
             const INV: u64 = $inv;
 
             pub const ZERO: Self = $name([0; 4]);
-            pub const ONE: Self = $name($r);
+            pub const ONE: Self = $name(Self::R);
 
             /// From a canonical integer; None if it is not below the modulus.
             pub fn from_canonical(v: U256) -> Option<Self> {
