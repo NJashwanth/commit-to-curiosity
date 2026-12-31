@@ -1,0 +1,26 @@
+[package]
+name = "tiny-snark"
+version = "0.1.0"
+edition = "2021"
+authors = ["Jashwanth Neela"]
+license = "MIT"
+description = "Groth16 zk-SNARK on BN254 from scratch: Montgomery fields, Fp12 tower, optimal Ate pairing, Pippenger MSM, NTT, R1CS to QAP, snarkjs-compatible JSON"
+repository = "https://github.com/NJashwanth/commit-to-curiosity"
+
+[lib]
+name = "tiny_snark"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tiny-snark"
+path = "src/main.rs"
+
+[dependencies]
+rand = "0.8"
+serde_json = "1"
+
+[profile.release]
+debug = false
+
+[profile.test]
+opt-level = 3
