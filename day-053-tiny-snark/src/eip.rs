@@ -9,6 +9,7 @@
 use crate::bigint;
 use crate::curve::{G1Affine, G2Affine};
 use crate::field::Fp;
+use crate::pairing::pairing_check;
 use crate::tower::Fp2;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,10 +77,27 @@ pub fn ec_mul(input: &[u8]) -> Result<[u8; 64], PrecompileError> {
     Ok(encode_g1(&p.to_projective().mul_bigint(&k).to_affine()))
 }
 
+/// EIP-197 ecPairing (address 0x08): 32-byte 1 if prod e(P_i, Q_i) = 1.
+pub fn ec_pairing(input: &[u8]) -> Result<[u8; 32], PrecompileError> {
+    if input.len() % 192 != 0 {
+        return Err(PrecompileError::InvalidLength);
+    }
+    let mut pairs = Vec::new();
+    for chunk in input.chunks(192) {
+        pairs.push((decode_g1(&chunk[..64])?, decode_g2(&chunk[64..])?));
+    }
+    let mut out = [0u8; 32];
+    if pairing_check(&pairs) {
+        out[31] = 1;
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::curve::G1;
+    use crate::curve::{CurveParams, G1};
+    use crate::field::Field;
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
@@ -117,6 +135,50 @@ mod tests {
         for (name, input, expected) in vs {
             assert_eq!(ec_mul(&input).unwrap().to_vec(), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn eip197_ec_pairing_vectors() {
+        let vs = vectors("bn256Pairing");
+        assert_eq!(vs.len(), 14);
+        for (name, input, expected) in vs {
+            assert_eq!(ec_pairing(&input).unwrap().to_vec(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn pairing_failure_cases() {
+        // a valid input whose check fails: e(G1, G2) alone
+        let g1 = encode_g1(&G1::generator().to_affine());
+        let g2 = G2Affine::generator();
+        let mut b = g1.to_vec();
+        for c in [g2.x.c1, g2.x.c0, g2.y.c1, g2.y.c0] {
+            b.extend_from_slice(&bigint::to_be_bytes(&c.to_canonical()));
+        }
+        assert_eq!(ec_pairing(&b).unwrap()[31], 0);
+        assert_eq!(ec_pairing(&b[..191]), Err(PrecompileError::InvalidLength));
+        // swapping the Fp2 halves gives a point off the twist
+        let mut swapped = g1.to_vec();
+        for c in [g2.x.c0, g2.x.c1, g2.y.c0, g2.y.c1] {
+            swapped.extend_from_slice(&bigint::to_be_bytes(&c.to_canonical()));
+        }
+        assert_eq!(ec_pairing(&swapped), Err(PrecompileError::NotOnCurve));
+        // an on-curve twist point outside the order-r subgroup, found by search
+        let mut found = false;
+        for i in 1..50u64 {
+            let x = Fp2::new(Fp::from_u64(i), Fp::ONE);
+            let rhs = x.square() * x + crate::curve::G2Params::b();
+            if let Some(y) = rhs.sqrt() {
+                let mut enc = g1.to_vec();
+                for c in [x.c1, x.c0, y.c1, y.c0] {
+                    enc.extend_from_slice(&bigint::to_be_bytes(&c.to_canonical()));
+                }
+                assert_eq!(ec_pairing(&enc), Err(PrecompileError::NotInSubgroup));
+                found = true;
+                break;
+            }
+        }
+        assert!(found);
     }
 
     #[test]

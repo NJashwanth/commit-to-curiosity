@@ -453,7 +453,7 @@ mod tests {
         for i in 1..50u64 {
             let x = Fp2::new(Fp::from_u64(i), Fp::ONE);
             let rhs = x.square() * x + G2Params::b();
-            if let Some(y) = fp2_sqrt(&rhs) {
+            if let Some(y) = rhs.sqrt() {
                 let p = G2Affine::new(x, y).unwrap();
                 assert!(!p.is_in_subgroup());
                 found = true;
@@ -461,27 +461,6 @@ mod tests {
             }
         }
         assert!(found);
-    }
-
-    // Square root in Fp2 for the test above (p = 3 mod 4, algorithm 9 of
-    // Adj and Rodriguez-Henriquez 2012).
-    fn fp2_sqrt(a: &Fp2) -> Option<Fp2> {
-        let p = Fp::MODULUS;
-        let (e, _) = bigint::div_small(&bigint::sub(&p, &[3, 0, 0, 0]).0, 4);
-        let a1 = a.pow(&e);
-        let alpha = a1.square() * *a;
-        let x0 = a1 * *a;
-        if alpha == -Fp2::one() {
-            return Some(Fp2::new(-x0.c1, x0.c0));
-        }
-        let (e2, _) = bigint::div_small(&bigint::sub(&p, &[1, 0, 0, 0]).0, 2);
-        let b = (alpha + Fp2::one()).pow(&e2);
-        let x = b * x0;
-        if x.square() == *a {
-            Some(x)
-        } else {
-            None
-        }
     }
 
     #[test]

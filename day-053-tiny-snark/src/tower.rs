@@ -69,6 +69,27 @@ impl Fp2 {
     pub fn frobenius(&self) -> Self {
         self.conjugate()
     }
+
+    /// Square root for p = 3 mod 4 (algorithm 9 of Adj and
+    /// Rodriguez-Henriquez, "Square root computation over even extension
+    /// fields", 2012). None if the element is not a square.
+    pub fn sqrt(&self) -> Option<Fp2> {
+        let p = Fp::MODULUS;
+        let (e, _) = bigint::div_small(&bigint::sub(&p, &[3, 0, 0, 0]).0, 4);
+        let a1 = self.pow(&e);
+        let alpha = a1.square() * *self;
+        let x0 = a1 * *self;
+        if alpha == -Fp2::one() {
+            return Some(Fp2::new(-x0.c1, x0.c0));
+        }
+        let (e2, _) = bigint::div_small(&bigint::sub(&p, &[1, 0, 0, 0]).0, 2);
+        let x = (alpha + Fp2::one()).pow(&e2) * x0;
+        if x.square() == *self {
+            Some(x)
+        } else {
+            None
+        }
+    }
 }
 
 impl Field for Fp2 {
@@ -413,6 +434,27 @@ mod tests {
         assert_eq!((r2, r3), (vec![0], vec![0]));
         assert_ne!(Fp2::xi().pow(&e2), Fp2::one());
         assert_ne!(Fp2::xi().pow(&e3), Fp2::one());
+    }
+
+    #[test]
+    fn fp2_square_roots() {
+        let mut rng = StdRng::seed_from_u64(6);
+        let mut non_squares = 0;
+        for _ in 0..20 {
+            let a = Fp2::random(&mut rng);
+            let s = a.square();
+            let r = s.sqrt().unwrap();
+            assert!(r == a || r == -a);
+            if a.sqrt().is_none() {
+                non_squares += 1;
+            }
+        }
+        assert!(non_squares > 0);
+        assert_eq!(Fp2::zero().sqrt(), Some(Fp2::zero()));
+        // u itself: alpha = -1 branch
+        let u = Fp2::new(Fp::ZERO, Fp::ONE);
+        assert_eq!(u.sqrt().unwrap().square(), u);
+        assert_eq!((-Fp2::one()).sqrt().unwrap().square(), -Fp2::one());
     }
 
     #[test]
