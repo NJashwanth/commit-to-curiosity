@@ -6,3 +6,5 @@ pub mod tower;
 pub mod curve;
 pub mod eip;
 pub mod pairing;
+pub mod poly;
+pub mod r1cs;
