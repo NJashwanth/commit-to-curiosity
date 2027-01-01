@@ -229,3 +229,44 @@ fn concurrent_doctors_stay_serializable() {
     let (_, tracked, locks) = db.ssi_stats();
     assert_eq!((tracked, locks), (0, 0));
 }
+
+#[test]
+fn deferrable_waits_for_a_safe_snapshot() {
+    let db = db();
+    load(&db, &[("x", "0"), ("y", "0")]);
+    // No writers running: ready at once.
+    let mut d = db.begin_deferrable();
+    assert!(!d.is_waiting());
+    assert!(d.try_ready());
+    d.commit().unwrap();
+    // A running writer that ends harmlessly: safe once it commits.
+    let mut w = db.begin(Serializable);
+    let mut d = db.begin_deferrable();
+    assert!(d.is_waiting());
+    assert_eq!(d.get(b"x"), Err(Error::WouldBlock));
+    assert!(d.is_active());
+    w.put(b"z", b"1").unwrap();
+    w.commit().unwrap();
+    assert!(d.try_ready());
+    assert!(!d.is_tracked());
+    assert_eq!(d.get(b"z").unwrap(), None, "the snapshot predates the writer's commit");
+    d.commit().unwrap();
+    // The read-only anomaly: the first snapshot is unsafe, so it retries
+    // with a new one taken after the writer committed.
+    let mut t2 = db.begin(Serializable);
+    t2.get(b"x").unwrap();
+    t2.get(b"y").unwrap();
+    let mut t1 = db.begin(Serializable);
+    t1.put(b"y", b"20").unwrap();
+    t1.commit().unwrap();
+    let mut d = db.begin_deferrable();
+    assert!(d.is_waiting());
+    t2.put(b"x", b"-11").unwrap();
+    t2.commit().unwrap();
+    d.wait_ready();
+    assert_eq!(d.get(b"x").unwrap(), Some(b"-11".to_vec()));
+    assert_eq!(d.get(b"y").unwrap(), Some(b"20".to_vec()));
+    d.commit().unwrap();
+    assert!(check(&db.history().unwrap()).serializable());
+    assert!(!Error::WouldBlock.to_string().is_empty());
+}

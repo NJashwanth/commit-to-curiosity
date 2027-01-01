@@ -58,7 +58,7 @@ proptest! {
         t0.commit().unwrap();
         let mut live: Vec<_> = txns.iter().map(|_| None).collect();
         let mut pc = vec![0usize; txns.len()];
-        let mut run = |i: usize, live: &mut Vec<Option<tiny_mvcc::txn::Txn>>, pc: &mut Vec<usize>| {
+        let run = |i: usize, live: &mut Vec<Option<tiny_mvcc::txn::Txn>>, pc: &mut Vec<usize>| {
             if pc[i] > txns[i].len() { return; }
             let t = live[i].get_or_insert_with(|| db.begin(level));
             if pc[i] == txns[i].len() {

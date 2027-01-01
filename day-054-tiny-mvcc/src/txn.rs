@@ -74,6 +74,9 @@ pub enum Error {
     Aborted,
     /// The transaction already committed or rolled back.
     Finished,
+    /// A DEFERRABLE transaction is still waiting for a safe snapshot (this
+    /// one does not abort).
+    WouldBlock,
 }
 
 impl fmt::Display for Error {
@@ -89,6 +92,7 @@ impl fmt::Display for Error {
                 write!(f, "current transaction is aborted, commands ignored until end of transaction block")
             }
             Error::Finished => write!(f, "transaction is already finished"),
+            Error::WouldBlock => write!(f, "waiting for a safe snapshot"),
         }
     }
 }
@@ -201,11 +205,22 @@ impl Db {
             opts,
             snapshot,
             tracked,
+            waiting: false,
             state: State::Active,
             writes: Vec::new(),
             written: HashMap::new(),
             rec: self.history.as_ref().map(|_| TxnRecord::new(id, opts.level, snapshot)),
         }
+    }
+
+    /// Starts a SERIALIZABLE READ ONLY DEFERRABLE transaction. Until
+    /// [`Txn::try_ready`] returns true it waits for a snapshot that no
+    /// running writer can make unsafe; after that it never aborts and takes
+    /// no SIREAD locks (PostgreSQL's GetSafeSnapshot).
+    pub fn begin_deferrable(self: &Arc<Self>) -> Txn {
+        let mut t = self.begin_with(TxnOptions { level: IsolationLevel::Serializable, read_only: true });
+        t.waiting = t.tracked;
+        t
     }
 
     fn register(&self, id: TxnId) -> Ts {
@@ -281,6 +296,8 @@ pub struct Txn {
     snapshot: Ts,
     /// Tracked by SSI (serializable and not yet known to be safe).
     tracked: bool,
+    /// DEFERRABLE and still waiting for a safe snapshot.
+    waiting: bool,
     state: State,
     writes: Vec<Vec<u8>>,
     /// Key -> true if the latest write was a delete.
@@ -317,7 +334,56 @@ impl Txn {
         self.tracked
     }
 
-    fn check(&self) -> Result<()> {
+    /// True while a DEFERRABLE transaction waits for a safe snapshot.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// For a DEFERRABLE transaction: checks whether its snapshot became safe
+    /// (ready), or was found unsafe, in which case it takes a new snapshot
+    /// and waits again. Always true for other transactions.
+    pub fn try_ready(&mut self) -> bool {
+        if !self.waiting {
+            return true;
+        }
+        let mut ssi = self.db.ssi.lock().unwrap();
+        let (safe, unsafe_) = match ssi.get(self.id) {
+            Some(s) => (s.is_ro_safe(), s.is_ro_unsafe()),
+            None => (true, false),
+        };
+        if safe {
+            ssi.take_ro_safe(self.id);
+            self.tracked = false;
+            self.waiting = false;
+            return true;
+        }
+        if unsafe_ {
+            ssi.release(self.id, false, None);
+            let snap = self.db.register(self.id);
+            self.snapshot = snap;
+            if let Some(rec) = &mut self.rec {
+                rec.start = snap;
+            }
+            if ssi.begin(self.id, snap, true) == Start::Safe {
+                self.tracked = false;
+                self.waiting = false;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Spins until [`Txn::try_ready`] succeeds.
+    pub fn wait_ready(&mut self) {
+        while !self.try_ready() {
+            std::thread::sleep(std::time::Duration::from_micros(50));
+        }
+    }
+
+    fn check(&mut self) -> Result<()> {
+        if self.waiting && self.state == State::Active && !self.try_ready() {
+            return Err(Error::WouldBlock);
+        }
         match self.state {
             State::Active => Ok(()),
             State::Failed => Err(Error::Aborted),

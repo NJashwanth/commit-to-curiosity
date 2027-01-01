@@ -11,6 +11,7 @@
 //! - [`checker`]: Adya's direct serialization graph and anomaly classes.
 //! - [`lock`]: SIREAD predicate locks on keys and ranges, with promotion.
 //! - [`ssi`]: rw-antidependency tracking and dangerous structure detection.
+//! - [`sql`]: a small SQL layer, enough to run PostgreSQL's isolation specs.
 //! - [`spec`]: a parser and runner for PostgreSQL isolation `.spec` files.
 //! - [`cli`]: the `tiny-mvcc` command line.
 
@@ -19,6 +20,7 @@ pub mod cli;
 pub mod gc;
 pub mod history;
 pub mod lock;
+pub mod sql;
 pub mod spec;
 pub mod ssi;
 pub mod storage;
