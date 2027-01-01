@@ -43,3 +43,45 @@ proptest! {
         prop_assert!(r.serializable(), "{}", r);
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(300))]
+    /// Random interleavings of up to five transactions. Serializable must
+    /// always produce a serializable history; snapshot isolation may only
+    /// show G2 (write skew), never G-single, G1c or G0.
+    #[test]
+    fn interleavings(txns in proptest::collection::vec(proptest::collection::vec(op(), 1..5), 2..6), schedule in proptest::collection::vec(0usize..6, 0..40), level in 1usize..3) {
+        let level = IsolationLevel::ALL[level];
+        let db = Db::new(Config { record_history: true, ..Config::default() });
+        let mut t0 = db.begin(IsolationLevel::ReadCommitted);
+        for k in 0u8..4 { t0.put(&[k], &[0]).unwrap(); }
+        t0.commit().unwrap();
+        let mut live: Vec<_> = txns.iter().map(|_| None).collect();
+        let mut pc = vec![0usize; txns.len()];
+        let mut run = |i: usize, live: &mut Vec<Option<tiny_mvcc::txn::Txn>>, pc: &mut Vec<usize>| {
+            if pc[i] > txns[i].len() { return; }
+            let t = live[i].get_or_insert_with(|| db.begin(level));
+            if pc[i] == txns[i].len() {
+                let _ = t.commit();
+                pc[i] += 1;
+                return;
+            }
+            let _ = match txns[i][pc[i]] {
+                Op::Get(k) => t.get(&[k]).map(|_| ()),
+                Op::Put(k) => t.put(&[k], &[i as u8]),
+                Op::Del(k) => t.delete(&[k]).map(|_| ()),
+                Op::Scan(a, b) => t.scan(&KeyRange::new(&[a], &[b])).map(|_| ()),
+            };
+            pc[i] += 1;
+        };
+        for s in schedule { run(s % txns.len(), &mut live, &mut pc); }
+        for i in 0..txns.len() { while pc[i] <= txns[i].len() { run(i, &mut live, &mut pc); } }
+        drop(live);
+        let r = check(&db.history().unwrap());
+        if level == IsolationLevel::Serializable {
+            prop_assert!(r.serializable(), "{}", r);
+        } else {
+            prop_assert_eq!(r.g0 + r.g1c + r.g_single + r.g1a, 0, "{}", r);
+        }
+    }
+}

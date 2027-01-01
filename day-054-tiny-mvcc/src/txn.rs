@@ -4,8 +4,16 @@
 //! publishes every pending write with timestamp `clock + 1`, and only then
 //! advances the clock, so a snapshot (a plain load of the clock) always sees
 //! either all of a transaction's writes or none of them.
+//!
+//! Serializable transactions also go through the SSI state under one mutex
+//! (PostgreSQL's `SerializableXactHashLock` plays the same role): a read takes
+//! its SIREAD locks and reports the writers it could not see, a write reports
+//! the readers holding locks on its key, and commit runs the pre-commit
+//! dangerous-structure check before publishing.
 
 use crate::history::{History, Outcome, Read, Recorder, TxnRecord};
+use crate::lock::{LockConfig, RangeKind, Target, WriteKind};
+use crate::ssi::{Reason, SsiState, SsiStats, Start};
 use crate::storage::{KeyRange, Storage, DEFAULT_SHARDS};
 use crate::version::{Ts, TxnId, Value, INIT_TXN};
 use std::collections::{BTreeMap, HashMap};
@@ -49,16 +57,18 @@ impl IsolationLevel {
         [IsolationLevel::ReadCommitted, IsolationLevel::SnapshotIsolation, IsolationLevel::Serializable];
 }
 
-/// Why an operation failed. Every error except `Duplicate` aborts the
-/// transaction.
+/// Why an operation failed. Every error aborts the transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    /// SSI found a possible anomaly (PostgreSQL: "could not serialize access
+    /// due to read/write dependencies among transactions").
+    Serialization(Reason),
     /// A write-write conflict (PostgreSQL: "could not serialize access due to
     /// concurrent update").
     WriteConflict,
     /// A write in a transaction declared READ ONLY.
     ReadOnly,
-    /// An insert of a key that already exists (the transaction stays open).
+    /// An insert of a key that already exists.
     Duplicate,
     /// The transaction already failed; only rollback is possible.
     Aborted,
@@ -69,6 +79,9 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::Serialization(_) => {
+                write!(f, "could not serialize access due to read/write dependencies among transactions")
+            }
             Error::WriteConflict => write!(f, "could not serialize access due to concurrent update"),
             Error::ReadOnly => write!(f, "cannot execute a write in a read-only transaction"),
             Error::Duplicate => write!(f, "duplicate key value violates unique constraint"),
@@ -94,11 +107,13 @@ pub struct Config {
     pub gc_interval: u64,
     /// Record every transaction's reads and writes for the checker.
     pub record_history: bool,
+    /// SIREAD lock promotion thresholds.
+    pub locks: LockConfig,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { shards: DEFAULT_SHARDS, gc_interval: 1024, record_history: false }
+        Config { shards: DEFAULT_SHARDS, gc_interval: 1024, record_history: false, locks: LockConfig::default() }
     }
 }
 
@@ -122,6 +137,7 @@ pub struct Stats {
     pub commits: AtomicU64,
     pub aborts: AtomicU64,
     pub write_conflicts: AtomicU64,
+    pub serialization_failures: AtomicU64,
 }
 
 /// Transactions that are running, with their snapshots.
@@ -138,6 +154,7 @@ pub struct Db {
     next_txn: AtomicU64,
     commit_lock: Mutex<()>,
     active: Mutex<Active>,
+    ssi: Mutex<SsiState>,
     history: Option<Recorder>,
     pub stats: Stats,
 }
@@ -151,6 +168,7 @@ impl Db {
             next_txn: AtomicU64::new(INIT_TXN + 1),
             commit_lock: Mutex::new(()),
             active: Mutex::new(Active::default()),
+            ssi: Mutex::new(SsiState::new(cfg.locks)),
             history: if cfg.record_history { Some(Recorder::default()) } else { None },
             stats: Stats::default(),
             cfg,
@@ -170,22 +188,31 @@ impl Db {
     /// Starts a transaction with options.
     pub fn begin_with(self: &Arc<Self>, opts: TxnOptions) -> Txn {
         let id = self.next_txn.fetch_add(1, Ordering::SeqCst);
-        let snapshot = {
-            let mut active = self.active.lock().unwrap();
-            let s = self.now();
-            active.txns.insert(id, s);
-            s
+        let (snapshot, tracked) = if opts.level == IsolationLevel::Serializable {
+            let mut ssi = self.ssi.lock().unwrap();
+            let s = self.register(id);
+            (s, ssi.begin(id, s, opts.read_only) == Start::Tracked)
+        } else {
+            (self.register(id), false)
         };
         Txn {
             db: Arc::clone(self),
             id,
             opts,
             snapshot,
+            tracked,
             state: State::Active,
             writes: Vec::new(),
             written: HashMap::new(),
             rec: self.history.as_ref().map(|_| TxnRecord::new(id, opts.level, snapshot)),
         }
+    }
+
+    fn register(&self, id: TxnId) -> Ts {
+        let mut active = self.active.lock().unwrap();
+        let s = self.now();
+        active.txns.insert(id, s);
+        s
     }
 
     /// Everything recorded so far (with `record_history` on).
@@ -201,6 +228,12 @@ impl Db {
     /// Number of keys and stored versions.
     pub fn storage_stats(&self) -> (usize, usize) {
         self.storage.stats()
+    }
+
+    /// SSI counters, number of tracked transactions and SIREAD locks held.
+    pub fn ssi_stats(&self) -> (SsiStats, usize, usize) {
+        let s = self.ssi.lock().unwrap();
+        (s.stats, s.len(), s.locks.len())
     }
 
     fn finish(&self, id: TxnId) {
@@ -229,18 +262,33 @@ enum State {
     RolledBack,
 }
 
+/// How a range read takes its SIREAD locks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    /// A range scan: one predicate lock over the range.
+    Range,
+    /// A sequential scan: a predicate lock, and every version is examined.
+    Seq,
+    /// An index scan: a gap lock plus a key lock on every row returned.
+    Index,
+}
+
 /// A transaction. Dropping an unfinished transaction rolls it back.
 pub struct Txn {
     db: Arc<Db>,
     id: TxnId,
     opts: TxnOptions,
     snapshot: Ts,
+    /// Tracked by SSI (serializable and not yet known to be safe).
+    tracked: bool,
     state: State,
     writes: Vec<Vec<u8>>,
     /// Key -> true if the latest write was a delete.
     written: HashMap<Vec<u8>, bool>,
     rec: Option<TxnRecord>,
 }
+
+type Row = (Vec<u8>, Value);
 
 impl Txn {
     /// This transaction's id.
@@ -261,6 +309,12 @@ impl Txn {
     /// True until commit, rollback or a failure.
     pub fn is_active(&self) -> bool {
         self.state == State::Active
+    }
+
+    /// True while SSI tracks this transaction. A serializable read-only
+    /// transaction stops being tracked once its snapshot is known to be safe.
+    pub fn is_tracked(&self) -> bool {
+        self.tracked
     }
 
     fn check(&self) -> Result<()> {
@@ -288,6 +342,10 @@ impl Txn {
                     self.db.stats.write_conflicts.fetch_add(1, Ordering::Relaxed);
                     Outcome::WriteConflict
                 }
+                Error::Serialization(_) => {
+                    self.db.stats.serialization_failures.fetch_add(1, Ordering::Relaxed);
+                    Outcome::Serialization
+                }
                 _ => Outcome::RolledBack,
             };
             self.record(outcome, None);
@@ -311,78 +369,223 @@ impl Txn {
         for key in &self.writes {
             self.db.storage.with_chain_mut(key, |c| c.abort(self.id));
         }
+        if self.tracked {
+            self.db.ssi.lock().unwrap().release(self.id, false, None);
+            self.tracked = false;
+        }
         self.db.finish(self.id);
+    }
+
+    /// A read-only serializable transaction whose concurrent writers all
+    /// finished without making it unsafe stops paying for SSI.
+    fn refresh_safe(&mut self) {
+        if self.tracked && self.opts.read_only && self.db.ssi.lock().unwrap().take_ro_safe(self.id) {
+            self.tracked = false;
+        }
     }
 
     /// Reads one key.
     pub fn get(&mut self, key: &[u8]) -> Result<Option<Value>> {
         self.check()?;
+        self.refresh_safe();
         let snap = self.read_ts();
         let id = self.id;
-        let (writer, value) = self.db.storage.with_chain(key, |c| match c {
-            Some(c) => {
-                let s = c.read(snap, id);
-                (s.writer, s.value.cloned())
-            }
-            None => (INIT_TXN, None),
-        });
+        let storage = &self.db.storage;
+        let read = |unseen: Option<&mut Vec<TxnId>>| {
+            storage.with_chain(key, |c| match c {
+                Some(c) => {
+                    let s = c.read(snap, id);
+                    if let Some(u) = unseen {
+                        c.unseen_writers(snap, id, false, u);
+                    }
+                    (s.writer, s.value.cloned(), s.own)
+                }
+                None => (INIT_TXN, None, false),
+            })
+        };
+        let (writer, value) = if self.tracked {
+            let mut ssi = self.db.ssi.lock().unwrap();
+            let r = (|| {
+                ssi.check_doomed(id, false)?;
+                let mut unseen = Vec::new();
+                let (writer, value, own) = read(Some(&mut unseen));
+                for w in unseen {
+                    ssi.conflict_out(id, w)?;
+                }
+                if !own {
+                    ssi.lock(id, Target::Key(key.to_vec()));
+                }
+                Ok((writer, value))
+            })();
+            drop(ssi);
+            r.map_err(|reason| self.fail(Error::Serialization(reason)))?
+        } else {
+            let (w, v, _) = read(None);
+            (w, v)
+        };
         if let Some(rec) = &mut self.rec {
             rec.reads.push(Read::Item { key: key.to_vec(), observed: writer });
         }
         Ok(value)
     }
 
-    /// Reads every live key in `range`, in key order.
-    pub fn scan(&mut self, range: &KeyRange) -> Result<Vec<(Vec<u8>, Value)>> {
+    /// Reads every live key in `range`, in key order. Under SSI the whole
+    /// range is predicate-locked, so inserts into it (phantoms) conflict.
+    pub fn scan(&mut self, range: &KeyRange) -> Result<Vec<Row>> {
+        self.read_ranges(std::slice::from_ref(range), range, Access::Range)
+    }
+
+    /// A sequential scan of `range` as PostgreSQL does it: a predicate lock on
+    /// the range (the relation lock) and every version examined.
+    pub fn seq_scan(&mut self, range: &KeyRange) -> Result<Vec<Row>> {
+        self.read_ranges(std::slice::from_ref(range), range, Access::Seq)
+    }
+
+    /// An index scan as PostgreSQL's btree does it: a gap lock over `gap` (the
+    /// index pages visited), then a key lock on every row returned from
+    /// `ranges`.
+    pub fn index_scan(&mut self, ranges: &[KeyRange], gap: &KeyRange) -> Result<Vec<Row>> {
+        self.read_ranges(ranges, gap, Access::Index)
+    }
+
+    fn read_ranges(&mut self, ranges: &[KeyRange], lock_range: &KeyRange, access: Access) -> Result<Vec<Row>> {
         self.check()?;
+        self.refresh_safe();
         let snap = self.read_ts();
         let id = self.id;
-        let found = self.db.storage.scan(range, |_, c| {
-            let s = c.read(snap, id);
-            (s.writer != INIT_TXN).then(|| (s.writer, s.value.cloned()))
-        });
-        if let Some(rec) = &mut self.rec {
-            let observed = found.iter().map(|(k, (w, _))| (k.clone(), *w)).collect();
-            rec.reads.push(Read::Range { range: range.clone(), observed });
+        let tracked = self.tracked;
+        let all = access == Access::Seq;
+        let storage = &self.db.storage;
+        type Found = Vec<(Vec<u8>, (TxnId, Option<Value>, bool, Vec<TxnId>))>;
+        let scan = |range: &KeyRange| -> Found {
+            storage.scan(range, |_, c| {
+                let s = c.read(snap, id);
+                let mut unseen = Vec::new();
+                if tracked {
+                    c.unseen_writers(snap, id, all, &mut unseen);
+                }
+                Some((s.writer, s.value.cloned(), s.own, unseen))
+            })
+        };
+        let found: Vec<Found> = if tracked {
+            let mut ssi = self.db.ssi.lock().unwrap();
+            let r = (|| {
+                ssi.check_doomed(id, false)?;
+                let kind = if access == Access::Index { RangeKind::Gap } else { RangeKind::Predicate };
+                ssi.lock(id, Target::Range(lock_range.clone(), kind));
+                let mut out = Vec::new();
+                for range in ranges {
+                    let f = scan(range);
+                    for (key, (_, value, own, unseen)) in &f {
+                        for &w in unseen {
+                            ssi.conflict_out(id, w)?;
+                        }
+                        if access == Access::Index && value.is_some() && !own {
+                            ssi.lock(id, Target::Key(key.clone()));
+                        }
+                    }
+                    out.push(f);
+                }
+                Ok(out)
+            })();
+            drop(ssi);
+            r.map_err(|reason| self.fail(Error::Serialization(reason)))?
+        } else {
+            ranges.iter().map(scan).collect()
+        };
+        let mut rows = Vec::new();
+        for (range, f) in ranges.iter().zip(found) {
+            if let Some(rec) = &mut self.rec {
+                let observed = f.iter().filter(|(_, (w, ..))| *w != INIT_TXN).map(|(k, (w, ..))| (k.clone(), *w)).collect();
+                rec.reads.push(Read::Range { range: range.clone(), observed });
+            }
+            rows.extend(f.into_iter().filter_map(|(k, (_, v, ..))| v.map(|v| (k, v))));
         }
-        Ok(found.into_iter().filter_map(|(k, (_, v))| v.map(|v| (k, v))).collect())
+        Ok(rows)
     }
 
     /// Writes a value (insert or update).
     pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result<()> {
-        self.write(key, Some(value.to_vec()))
+        self.write(key, Some(value.to_vec()), None)
+    }
+
+    /// Inserts a key that must not exist yet.
+    pub fn insert(&mut self, key: &[u8], value: &[u8]) -> Result<()> {
+        self.write(key, Some(value.to_vec()), Some(WriteKind::Insert))
+    }
+
+    /// Replaces the value of an existing key (a no-op returning false if the
+    /// key is not visible).
+    pub fn update(&mut self, key: &[u8], value: &[u8]) -> Result<bool> {
+        self.check()?;
+        if !self.exists(key) {
+            return Ok(false);
+        }
+        self.write(key, Some(value.to_vec()), Some(WriteKind::Update))?;
+        Ok(true)
     }
 
     /// Deletes a key. Returns whether it existed.
     pub fn delete(&mut self, key: &[u8]) -> Result<bool> {
         self.check()?;
-        let snap = self.read_ts();
-        let id = self.id;
-        let existed = self.db.storage.with_chain(key, |c| c.is_some_and(|c| c.exists(snap, id)));
-        if existed {
-            self.write(key, None)?;
+        if !self.exists(key) {
+            return Ok(false);
         }
-        Ok(existed)
+        self.write(key, None, Some(WriteKind::Delete))?;
+        Ok(true)
     }
 
-    fn write(&mut self, key: &[u8], value: Option<Value>) -> Result<()> {
+    fn exists(&self, key: &[u8]) -> bool {
+        let snap = self.read_ts();
+        self.db.storage.with_chain(key, |c| c.is_some_and(|c| c.exists(snap, self.id)))
+    }
+
+    fn write(&mut self, key: &[u8], value: Option<Value>, kind: Option<WriteKind>) -> Result<()> {
         self.check()?;
         if self.opts.read_only {
             return Err(self.fail(Error::ReadOnly));
         }
         let id = self.id;
         let fcw = self.opts.level != IsolationLevel::ReadCommitted;
-        let snap = self.snapshot;
+        let snap = self.read_ts();
         let tombstone = value.is_none();
-        let conflict = self.db.storage.with_chain_mut(key, |c| {
-            if fcw && c.committed_after(snap).is_some() {
-                return true;
+        let storage = &self.db.storage;
+        let has_value = !tombstone;
+        let check = || -> std::result::Result<WriteKind, Error> {
+            let (conflict, exists) = storage.with_chain(key, |c| match c {
+                Some(c) => (fcw && c.committed_after(snap).is_some(), c.exists(snap, id)),
+                None => (false, false),
+            });
+            if conflict {
+                return Err(Error::WriteConflict);
             }
-            c.write(id, value);
-            false
-        });
-        if conflict {
-            return Err(self.fail(Error::WriteConflict));
+            let kind = kind.unwrap_or(match (has_value, exists) {
+                (false, _) => WriteKind::Delete,
+                (true, true) => WriteKind::Update,
+                (true, false) => WriteKind::Insert,
+            });
+            if kind == WriteKind::Insert && exists {
+                return Err(Error::Duplicate);
+            }
+            Ok(kind)
+        };
+        let r = if self.tracked {
+            let mut ssi = self.db.ssi.lock().unwrap();
+            let r = (|| {
+                ssi.check_doomed(id, true).map_err(Error::Serialization)?;
+                let kind = check()?;
+                ssi.assign_xid(id);
+                ssi.conflict_in(id, key, kind).map_err(Error::Serialization)?;
+                storage.with_chain_mut(key, |c| c.write(id, value));
+                Ok(())
+            })();
+            drop(ssi);
+            r
+        } else {
+            check().map(|_| storage.with_chain_mut(key, |c| c.write(id, value)))
+        };
+        if let Err(e) = r {
+            return Err(self.fail(e));
         }
         if self.written.insert(key.to_vec(), tombstone).is_none() {
             self.writes.push(key.to_vec());
@@ -394,35 +597,49 @@ impl Txn {
     /// wrote nothing).
     pub fn commit(&mut self) -> Result<Option<Ts>> {
         self.check()?;
+        let db = Arc::clone(&self.db);
+        let mut ssi = if self.tracked { Some(db.ssi.lock().unwrap()) } else { None };
         let mut ts = None;
+        let guard = db.commit_lock.lock().unwrap();
+        // First committer wins: a key committed by someone else after our
+        // snapshot means we lost the race.
+        if self.opts.level != IsolationLevel::ReadCommitted {
+            let snap = self.snapshot;
+            let lost = self.writes.iter().any(|key| {
+                db.storage.with_chain(key, |c| c.is_some_and(|c| c.committed_after(snap).is_some()))
+            });
+            if lost {
+                drop(guard);
+                drop(ssi);
+                return Err(self.fail(Error::WriteConflict));
+            }
+        }
+        if let Some(s) = ssi.as_mut() {
+            if let Err(reason) = s.precommit(self.id) {
+                drop(guard);
+                drop(ssi);
+                return Err(self.fail(Error::Serialization(reason)));
+            }
+        }
         if !self.writes.is_empty() {
-            let guard = self.db.commit_lock.lock().unwrap();
-            // First committer wins: a key committed by someone else after our
-            // snapshot means we lost the race.
-            if self.opts.level != IsolationLevel::ReadCommitted {
-                let snap = self.snapshot;
-                let lost = self.writes.iter().any(|key| {
-                    self.db.storage.with_chain(key, |c| c.is_some_and(|c| c.committed_after(snap).is_some()))
-                });
-                if lost {
-                    drop(guard);
-                    return Err(self.fail(Error::WriteConflict));
-                }
-            }
-            let t = self.db.now() + 1;
+            let t = db.now() + 1;
             for key in &self.writes {
-                self.db.storage.with_chain_mut(key, |c| c.commit(self.id, t));
+                db.storage.with_chain_mut(key, |c| c.commit(self.id, t));
             }
-            self.db.clock.store(t, Ordering::SeqCst);
-            drop(guard);
+            db.clock.store(t, Ordering::SeqCst);
             ts = Some(t);
         }
-        self.db.finish(self.id);
+        drop(guard);
+        if let Some(mut s) = ssi {
+            s.release(self.id, true, ts);
+            self.tracked = false;
+        }
+        db.finish(self.id);
         self.state = State::Committed;
         self.record(Outcome::Committed, ts);
-        let n = self.db.stats.commits.fetch_add(1, Ordering::Relaxed) + 1;
-        if self.db.cfg.gc_interval > 0 && n % self.db.cfg.gc_interval == 0 {
-            crate::gc::vacuum(&self.db);
+        let n = db.stats.commits.fetch_add(1, Ordering::Relaxed) + 1;
+        if db.cfg.gc_interval > 0 && n % db.cfg.gc_interval == 0 {
+            crate::gc::vacuum(&db);
         }
         Ok(ts)
     }

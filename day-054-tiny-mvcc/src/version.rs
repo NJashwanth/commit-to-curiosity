@@ -134,6 +134,9 @@ impl Chain {
     /// - if nothing is visible, the creators of the invisible versions,
     /// - with `all` (a sequential scan, which examines every tuple), also the
     ///   creators of every newer invisible version.
+    ///
+    /// Deletes count as versions here: a key inserted and deleted by a
+    /// concurrent transaction was still written by it.
     pub fn unseen_writers(&self, snap: Ts, me: TxnId, all: bool, out: &mut Vec<TxnId>) {
         if self.own_pending(me).is_some() {
             return;
@@ -157,28 +160,20 @@ impl Chain {
             }
             None => {
                 for v in &self.committed {
-                    if v.value.is_some() {
-                        push(v.writer, out);
-                    }
+                    push(v.writer, out);
                 }
                 for p in &self.pending {
-                    if p.value.is_some() {
-                        push(p.writer, out);
-                    }
+                    push(p.writer, out);
                 }
                 self.committed.len()
             }
         };
         if all {
             for v in &self.committed[first_newer.min(self.committed.len())..] {
-                if v.value.is_some() {
-                    push(v.writer, out);
-                }
+                push(v.writer, out);
             }
             for p in &self.pending {
-                if p.value.is_some() {
-                    push(p.writer, out);
-                }
+                push(p.writer, out);
             }
         }
     }
@@ -293,6 +288,12 @@ mod tests {
         // Sees nothing: every creator is unseen.
         c.unseen_writers(5, 9, false, &mut out);
         assert_eq!(out, vec![1, 2, 3, 4]);
+        out.clear();
+        // A concurrent insert that was then deleted still counts.
+        let mut d = Chain::default();
+        d.write(7, None);
+        d.unseen_writers(5, 9, false, &mut out);
+        assert_eq!(out, vec![7]);
         out.clear();
         // Own pending write: nothing to report.
         c.unseen_writers(5, 4, true, &mut out);

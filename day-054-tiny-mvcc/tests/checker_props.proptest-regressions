@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4ec56e1464b2fb06b23d3db152e31196748574d739d9634500310358562c891a # shrinks to txns = [[Get(0)], [Get(0)], [Put(3), Get(6)], [Put(6), Scan(0, 4), Del(6)]], schedule = [3, 3, 3], level = 2
