@@ -1,0 +1,26 @@
+//! tiny-mvcc: an in-memory transactional key-value engine with multi-version
+//! concurrency control and three isolation levels (Read Committed, Snapshot
+//! Isolation and Serializable Snapshot Isolation).
+//!
+//! Module map:
+//! - [`version`]: version chains with begin/end commit timestamps (xmin/xmax).
+//! - [`storage`]: a sharded map from keys to version chains.
+//! - [`txn`]: the transaction manager, snapshots, reads, writes, commit, abort.
+//! - [`gc`]: vacuum of versions that no live snapshot can see.
+//! - [`history`]: a recorder of every read and write with the version observed.
+//! - [`checker`]: Adya's direct serialization graph and anomaly classes.
+//! - [`lock`]: SIREAD predicate locks on keys and ranges, with promotion.
+//! - [`ssi`]: rw-antidependency tracking and dangerous structure detection.
+//! - [`spec`]: a parser and runner for PostgreSQL isolation `.spec` files.
+//! - [`cli`]: the `tiny-mvcc` command line.
+
+pub mod checker;
+pub mod cli;
+pub mod gc;
+pub mod history;
+pub mod lock;
+pub mod spec;
+pub mod ssi;
+pub mod storage;
+pub mod txn;
+pub mod version;

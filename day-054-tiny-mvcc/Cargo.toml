@@ -1,0 +1,27 @@
+[package]
+name = "tiny-mvcc"
+version = "0.1.0"
+edition = "2021"
+authors = ["Jashwanth Neela"]
+license = "MIT"
+description = "An in-memory MVCC key-value engine with Read Committed, Snapshot Isolation and PostgreSQL-style Serializable Snapshot Isolation, an Adya cycle checker and a replayer for PostgreSQL isolation specs"
+repository = "https://github.com/NJashwanth/commit-to-curiosity"
+
+[lib]
+name = "tiny_mvcc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tiny-mvcc"
+path = "src/main.rs"
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"
+
+[profile.release]
+debug = false
+
+[profile.test]
+opt-level = 2
