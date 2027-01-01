@@ -89,11 +89,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Config {
     /// Number of storage shards.
     pub shards: usize,
+    /// Run a vacuum after every this many commits (0 turns it off).
+    pub gc_interval: u64,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { shards: DEFAULT_SHARDS }
+        Config { shards: DEFAULT_SHARDS, gc_interval: 1024 }
     }
 }
 
@@ -127,6 +129,7 @@ struct Active {
 
 /// The database.
 pub struct Db {
+    cfg: Config,
     pub(crate) storage: Storage,
     clock: AtomicU64,
     next_txn: AtomicU64,
@@ -140,6 +143,7 @@ impl Db {
     pub fn new(cfg: Config) -> Arc<Db> {
         Arc::new(Db {
             storage: Storage::new(cfg.shards),
+            cfg,
             clock: AtomicU64::new(0),
             next_txn: AtomicU64::new(INIT_TXN + 1),
             commit_lock: Mutex::new(()),
@@ -190,6 +194,19 @@ impl Db {
 
     fn finish(&self, id: TxnId) {
         self.active.lock().unwrap().txns.remove(&id);
+    }
+
+    /// The oldest snapshot any running transaction may still read at: every
+    /// version that ended at or before it is invisible to everyone.
+    pub fn horizon(&self) -> Ts {
+        let active = self.active.lock().unwrap();
+        let now = self.now();
+        active.txns.values().copied().min().unwrap_or(now).min(now)
+    }
+
+    /// Settings.
+    pub fn config(&self) -> &Config {
+        &self.cfg
     }
 }
 
@@ -306,7 +323,18 @@ impl Txn {
             return Err(self.fail(Error::ReadOnly));
         }
         let id = self.id;
-        self.db.storage.with_chain_mut(key, |c| c.write(id, value));
+        let fcw = self.opts.level != IsolationLevel::ReadCommitted;
+        let snap = self.snapshot;
+        let conflict = self.db.storage.with_chain_mut(key, |c| {
+            if fcw && c.committed_after(snap).is_some() {
+                return true;
+            }
+            c.write(id, value);
+            false
+        });
+        if conflict {
+            return Err(self.fail(Error::WriteConflict));
+        }
         if self.written.insert(key.to_vec()) {
             self.writes.push(key.to_vec());
         }
@@ -319,17 +347,33 @@ impl Txn {
         self.check()?;
         let mut ts = None;
         if !self.writes.is_empty() {
-            let _guard = self.db.commit_lock.lock().unwrap();
+            let guard = self.db.commit_lock.lock().unwrap();
+            // First committer wins: a key committed by someone else after our
+            // snapshot means we lost the race.
+            if self.opts.level != IsolationLevel::ReadCommitted {
+                let snap = self.snapshot;
+                let lost = self.writes.iter().any(|key| {
+                    self.db.storage.with_chain(key, |c| c.is_some_and(|c| c.committed_after(snap).is_some()))
+                });
+                if lost {
+                    drop(guard);
+                    return Err(self.fail(Error::WriteConflict));
+                }
+            }
             let t = self.db.now() + 1;
             for key in &self.writes {
                 self.db.storage.with_chain_mut(key, |c| c.commit(self.id, t));
             }
             self.db.clock.store(t, Ordering::SeqCst);
+            drop(guard);
             ts = Some(t);
         }
         self.db.finish(self.id);
         self.state = State::Committed;
-        self.db.stats.commits.fetch_add(1, Ordering::Relaxed);
+        let n = self.db.stats.commits.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.db.cfg.gc_interval > 0 && n % self.db.cfg.gc_interval == 0 {
+            crate::gc::vacuum(&self.db);
+        }
         Ok(ts)
     }
 
@@ -473,6 +517,68 @@ mod tests {
         for e in [Error::WriteConflict, Error::ReadOnly, Error::Duplicate, Error::Aborted, Error::Finished] {
             assert!(!e.to_string().is_empty());
         }
+    }
+
+    #[test]
+    fn first_committer_wins_under_snapshot_isolation() {
+        let db = db();
+        load(&db, &[("x", "0")]);
+        // Both read, one commits first, the other's write then fails.
+        let mut a = db.begin(SnapshotIsolation);
+        let mut b = db.begin(SnapshotIsolation);
+        assert_eq!(get(&mut a, "x").as_deref(), Some("0"));
+        assert_eq!(get(&mut b, "x").as_deref(), Some("0"));
+        a.put(b"x", b"1").unwrap();
+        a.commit().unwrap();
+        assert_eq!(b.put(b"x", b"1"), Err(Error::WriteConflict));
+        assert_eq!(b.commit(), Err(Error::Aborted));
+        // Both write before either commits: the second commit fails.
+        let mut c = db.begin(Serializable);
+        let mut d = db.begin(SnapshotIsolation);
+        c.put(b"x", b"2").unwrap();
+        d.put(b"x", b"3").unwrap();
+        c.commit().unwrap();
+        assert_eq!(d.commit(), Err(Error::WriteConflict));
+        assert_eq!(db.stats.write_conflicts.load(Ordering::Relaxed), 2);
+        // Read Committed has no such check: the later commit wins.
+        let mut e = db.begin(ReadCommitted);
+        let mut f = db.begin(ReadCommitted);
+        e.put(b"x", b"4").unwrap();
+        f.put(b"x", b"5").unwrap();
+        e.commit().unwrap();
+        f.commit().unwrap();
+        let mut r = db.begin(SnapshotIsolation);
+        assert_eq!(get(&mut r, "x").as_deref(), Some("5"));
+    }
+
+    #[test]
+    fn snapshot_isolation_allows_write_skew() {
+        let db = db();
+        load(&db, &[("alice", "on"), ("bob", "on")]);
+        let mut a = db.begin(SnapshotIsolation);
+        let mut b = db.begin(SnapshotIsolation);
+        let on = |t: &mut Txn| ["alice", "bob"].iter().filter(|k| get(t, k).as_deref() == Some("on")).count();
+        assert_eq!(on(&mut a), 2);
+        assert_eq!(on(&mut b), 2);
+        a.put(b"alice", b"off").unwrap();
+        b.put(b"bob", b"off").unwrap();
+        a.commit().unwrap();
+        b.commit().unwrap();
+        let mut r = db.begin(SnapshotIsolation);
+        assert_eq!(on(&mut r), 0);
+    }
+
+    #[test]
+    fn horizon_tracks_oldest_snapshot() {
+        let db = db();
+        assert_eq!(db.horizon(), 0);
+        load(&db, &[("x", "1")]);
+        let old = db.begin(SnapshotIsolation);
+        load(&db, &[("x", "2")]);
+        assert_eq!(db.horizon(), 1);
+        drop(old);
+        assert_eq!(db.horizon(), 2);
+        assert_eq!(db.config().gc_interval, 1024);
     }
 
     #[test]

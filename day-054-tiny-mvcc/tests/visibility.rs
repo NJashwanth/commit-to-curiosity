@@ -1,4 +1,5 @@
-//! Property test: a snapshot sees exactly the state as of the moment it began.
+//! Property tests: a snapshot sees exactly the state as of the moment it
+//! began, and vacuum never removes a version a running snapshot can see.
 
 use proptest::prelude::*;
 use std::collections::BTreeMap;
@@ -10,6 +11,7 @@ enum Op {
     Write(u8, Option<u8>),
     Open,
     Aborted(u8, u8),
+    Vacuum,
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -17,13 +19,14 @@ fn op() -> impl Strategy<Value = Op> {
         4 => (0u8..6, proptest::option::of(any::<u8>())).prop_map(|(k, v)| Op::Write(k, v)),
         1 => Just(Op::Open),
         1 => (0u8..6, any::<u8>()).prop_map(|(k, v)| Op::Aborted(k, v)),
+        1 => Just(Op::Vacuum),
     ]
 }
 
 proptest! {
     #[test]
     fn snapshots_see_their_moment(ops in proptest::collection::vec(op(), 1..60)) {
-        let db = Db::new(Config::default());
+        let db = Db::new(Config { gc_interval: 3, ..Config::default() });
         let mut model: BTreeMap<u8, u8> = BTreeMap::new();
         let mut open = Vec::new();
         for op in ops {
@@ -41,6 +44,9 @@ proptest! {
                     let mut t = db.begin(IsolationLevel::ReadCommitted);
                     t.put(&[k], &[v]).unwrap();
                     t.rollback();
+                }
+                Op::Vacuum => {
+                    tiny_mvcc::gc::vacuum(&db);
                 }
             }
         }
