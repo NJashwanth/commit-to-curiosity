@@ -5,9 +5,10 @@
 //! advances the clock, so a snapshot (a plain load of the clock) always sees
 //! either all of a transaction's writes or none of them.
 
+use crate::history::{History, Outcome, Read, Recorder, TxnRecord};
 use crate::storage::{KeyRange, Storage, DEFAULT_SHARDS};
 use crate::version::{Ts, TxnId, Value, INIT_TXN};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -91,11 +92,13 @@ pub struct Config {
     pub shards: usize,
     /// Run a vacuum after every this many commits (0 turns it off).
     pub gc_interval: u64,
+    /// Record every transaction's reads and writes for the checker.
+    pub record_history: bool,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { shards: DEFAULT_SHARDS, gc_interval: 1024 }
+        Config { shards: DEFAULT_SHARDS, gc_interval: 1024, record_history: false }
     }
 }
 
@@ -135,6 +138,7 @@ pub struct Db {
     next_txn: AtomicU64,
     commit_lock: Mutex<()>,
     active: Mutex<Active>,
+    history: Option<Recorder>,
     pub stats: Stats,
 }
 
@@ -143,12 +147,13 @@ impl Db {
     pub fn new(cfg: Config) -> Arc<Db> {
         Arc::new(Db {
             storage: Storage::new(cfg.shards),
-            cfg,
             clock: AtomicU64::new(0),
             next_txn: AtomicU64::new(INIT_TXN + 1),
             commit_lock: Mutex::new(()),
             active: Mutex::new(Active::default()),
+            history: if cfg.record_history { Some(Recorder::default()) } else { None },
             stats: Stats::default(),
+            cfg,
         })
     }
 
@@ -178,8 +183,14 @@ impl Db {
             snapshot,
             state: State::Active,
             writes: Vec::new(),
-            written: HashSet::new(),
+            written: HashMap::new(),
+            rec: self.history.as_ref().map(|_| TxnRecord::new(id, opts.level, snapshot)),
         }
+    }
+
+    /// Everything recorded so far (with `record_history` on).
+    pub fn history(&self) -> Option<History> {
+        self.history.as_ref().map(Recorder::snapshot)
     }
 
     /// Number of running transactions.
@@ -226,7 +237,9 @@ pub struct Txn {
     snapshot: Ts,
     state: State,
     writes: Vec<Vec<u8>>,
-    written: HashSet<Vec<u8>>,
+    /// Key -> true if the latest write was a delete.
+    written: HashMap<Vec<u8>, bool>,
+    rec: Option<TxnRecord>,
 }
 
 impl Txn {
@@ -270,11 +283,28 @@ impl Txn {
             self.undo();
             self.state = State::Failed;
             self.db.stats.aborts.fetch_add(1, Ordering::Relaxed);
-            if e == Error::WriteConflict {
-                self.db.stats.write_conflicts.fetch_add(1, Ordering::Relaxed);
-            }
+            let outcome = match e {
+                Error::WriteConflict => {
+                    self.db.stats.write_conflicts.fetch_add(1, Ordering::Relaxed);
+                    Outcome::WriteConflict
+                }
+                _ => Outcome::RolledBack,
+            };
+            self.record(outcome, None);
         }
         e
+    }
+
+    fn record(&mut self, outcome: Outcome, commit: Option<Ts>) {
+        if let Some(mut rec) = self.rec.take() {
+            rec.outcome = outcome;
+            rec.commit = commit;
+            rec.end = self.db.now();
+            rec.writes = self.writes.iter().map(|k| (k.clone(), self.written[k])).collect();
+            if let Some(h) = &self.db.history {
+                h.push(rec);
+            }
+        }
     }
 
     fn undo(&mut self) {
@@ -289,7 +319,17 @@ impl Txn {
         self.check()?;
         let snap = self.read_ts();
         let id = self.id;
-        Ok(self.db.storage.with_chain(key, |c| c.and_then(|c| c.read(snap, id).value.cloned())))
+        let (writer, value) = self.db.storage.with_chain(key, |c| match c {
+            Some(c) => {
+                let s = c.read(snap, id);
+                (s.writer, s.value.cloned())
+            }
+            None => (INIT_TXN, None),
+        });
+        if let Some(rec) = &mut self.rec {
+            rec.reads.push(Read::Item { key: key.to_vec(), observed: writer });
+        }
+        Ok(value)
     }
 
     /// Reads every live key in `range`, in key order.
@@ -297,7 +337,15 @@ impl Txn {
         self.check()?;
         let snap = self.read_ts();
         let id = self.id;
-        Ok(self.db.storage.scan(range, |_, c| c.read(snap, id).value.cloned()))
+        let found = self.db.storage.scan(range, |_, c| {
+            let s = c.read(snap, id);
+            (s.writer != INIT_TXN).then(|| (s.writer, s.value.cloned()))
+        });
+        if let Some(rec) = &mut self.rec {
+            let observed = found.iter().map(|(k, (w, _))| (k.clone(), *w)).collect();
+            rec.reads.push(Read::Range { range: range.clone(), observed });
+        }
+        Ok(found.into_iter().filter_map(|(k, (_, v))| v.map(|v| (k, v))).collect())
     }
 
     /// Writes a value (insert or update).
@@ -325,6 +373,7 @@ impl Txn {
         let id = self.id;
         let fcw = self.opts.level != IsolationLevel::ReadCommitted;
         let snap = self.snapshot;
+        let tombstone = value.is_none();
         let conflict = self.db.storage.with_chain_mut(key, |c| {
             if fcw && c.committed_after(snap).is_some() {
                 return true;
@@ -335,7 +384,7 @@ impl Txn {
         if conflict {
             return Err(self.fail(Error::WriteConflict));
         }
-        if self.written.insert(key.to_vec()) {
+        if self.written.insert(key.to_vec(), tombstone).is_none() {
             self.writes.push(key.to_vec());
         }
         Ok(())
@@ -370,6 +419,7 @@ impl Txn {
         }
         self.db.finish(self.id);
         self.state = State::Committed;
+        self.record(Outcome::Committed, ts);
         let n = self.db.stats.commits.fetch_add(1, Ordering::Relaxed) + 1;
         if self.db.cfg.gc_interval > 0 && n % self.db.cfg.gc_interval == 0 {
             crate::gc::vacuum(&self.db);
@@ -384,6 +434,7 @@ impl Txn {
                 self.undo();
                 self.state = State::RolledBack;
                 self.db.stats.aborts.fetch_add(1, Ordering::Relaxed);
+                self.record(Outcome::RolledBack, None);
             }
             State::Failed => self.state = State::RolledBack,
             _ => {}
@@ -579,6 +630,42 @@ mod tests {
         drop(old);
         assert_eq!(db.horizon(), 2);
         assert_eq!(db.config().gc_interval, 1024);
+    }
+
+    #[test]
+    fn history_records_observed_versions_and_checker_finds_anomalies() {
+        use crate::checker::{check, Anomaly};
+        let db = Db::new(Config { record_history: true, ..Config::default() });
+        load(&db, &[("alice", "on"), ("bob", "on")]);
+        // Write skew under SI.
+        let mut a = db.begin(SnapshotIsolation);
+        let mut b = db.begin(SnapshotIsolation);
+        a.scan(&KeyRange::all()).unwrap();
+        b.get(b"alice").unwrap();
+        b.get(b"bob").unwrap();
+        a.put(b"alice", b"off").unwrap();
+        b.put(b"bob", b"off").unwrap();
+        b.delete(b"bob").unwrap();
+        a.commit().unwrap();
+        b.commit().unwrap();
+        // A write conflict and a rollback are recorded too.
+        let mut c = db.begin(SnapshotIsolation);
+        let mut d = db.begin(SnapshotIsolation);
+        c.put(b"alice", b"x").unwrap();
+        d.put(b"alice", b"y").unwrap();
+        c.commit().unwrap();
+        assert!(d.commit().is_err());
+        let mut e = db.begin(ReadCommitted);
+        e.put(b"carol", b"on").unwrap();
+        e.rollback();
+        let h = db.history().unwrap();
+        assert_eq!(h.outcomes(), [4, 1, 0, 1]);
+        let rec_b = h.txns.iter().find(|t| t.id == b.id()).unwrap();
+        assert_eq!(rec_b.writes, vec![(b"bob".to_vec(), true)]);
+        assert!(matches!(&rec_b.reads[0], Read::Item { observed, .. } if *observed != INIT_TXN));
+        let r = check(&h);
+        assert_eq!(r.count(Anomaly::G2), 1, "{r}");
+        assert!(Db::new(Config::default()).history().is_none());
     }
 
     #[test]
