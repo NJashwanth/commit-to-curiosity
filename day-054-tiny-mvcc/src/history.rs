@@ -2,22 +2,29 @@
 //!
 //! A version is named by the transaction that wrote it, so a read records the
 //! writer of what it saw (`INIT_TXN` for "nothing there yet"). A range read
-//! records the range plus the writer of every key it found, live or deleted;
-//! a key in the range that it did not find was unborn when it looked. That is
-//! enough for the checker to rebuild Adya's graph, predicate reads included.
+//! records the range plus the writer of every key it found, live or deleted.
+//! Every read also records its snapshot timestamp, so for a key it did not
+//! find the checker can tell "not born yet" from "deleted, and vacuumed since".
+//! That is enough to rebuild Adya's graph, predicate reads included.
 
 use crate::storage::KeyRange;
 use crate::txn::IsolationLevel;
 use crate::version::{Ts, TxnId};
 use std::sync::Mutex;
 
-/// One read.
+/// "Work out what was visible from the snapshot timestamp": recorded when a
+/// point read saw no version (not written yet, or deleted and vacuumed).
+pub const DERIVE: TxnId = TxnId::MAX;
+
+/// One read, with the snapshot timestamp `at` it read at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Read {
     /// A point read of `key` that saw the version written by `observed`.
-    Item { key: Vec<u8>, observed: TxnId },
-    /// A range read that found these keys (with their writers).
-    Range { range: KeyRange, observed: Vec<(Vec<u8>, TxnId)> },
+    Item { key: Vec<u8>, observed: TxnId, at: Ts },
+    /// A range read that found these keys (with their writers). Keys in the
+    /// range that it did not list saw whatever was committed at `at`: either
+    /// nothing yet, or a delete that vacuum has since removed.
+    Range { range: KeyRange, observed: Vec<(Vec<u8>, TxnId)>, at: Ts },
 }
 
 /// How a transaction ended.

@@ -469,28 +469,33 @@ impl Txn {
                 None => (INIT_TXN, None, false),
             })
         };
-        let (writer, value) = if self.tracked {
+        let (writer, value, failed) = if self.tracked {
             let mut ssi = self.db.ssi.lock().unwrap();
-            let r = (|| {
-                ssi.check_doomed(id, false)?;
-                let mut unseen = Vec::new();
-                let (writer, value, own) = read(Some(&mut unseen));
-                for w in unseen {
-                    ssi.conflict_out(id, w)?;
-                }
-                if !own {
-                    ssi.lock(id, Target::Key(key.to_vec()));
-                }
-                Ok((writer, value))
-            })();
-            drop(ssi);
-            r.map_err(|reason| self.fail(Error::Serialization(reason)))?
+            if let Err(reason) = ssi.check_doomed(id, false) {
+                drop(ssi);
+                return Err(self.fail(Error::Serialization(reason)));
+            }
+            let mut unseen = Vec::new();
+            let (writer, value, own) = read(Some(&mut unseen));
+            let failed = unseen.into_iter().find_map(|w| ssi.conflict_out(id, w).err());
+            if failed.is_none() && !own {
+                ssi.lock(id, Target::Key(key.to_vec()));
+            }
+            (writer, value, failed)
         } else {
             let (w, v, _) = read(None);
-            (w, v)
+            (w, v, None)
         };
         if let Some(rec) = &mut self.rec {
-            rec.reads.push(Read::Item { key: key.to_vec(), observed: writer });
+            // "Nothing visible" may be a key not born yet or a delete that
+            // vacuum removed; the checker tells them apart from `at`.
+            let observed = if writer == INIT_TXN { crate::history::DERIVE } else { writer };
+            rec.reads.push(Read::Item { key: key.to_vec(), observed, at: snap });
+        }
+        // A read that failed is still recorded: it is the read that would
+        // have closed the cycle.
+        if let Some(reason) = failed {
+            return Err(self.fail(Error::Serialization(reason)));
         }
         Ok(value)
     }
@@ -533,39 +538,44 @@ impl Txn {
                 Some((s.writer, s.value.cloned(), s.own, unseen))
             })
         };
-        let found: Vec<Found> = if tracked {
+        let (found, failed): (Vec<Found>, Option<Reason>) = if tracked {
             let mut ssi = self.db.ssi.lock().unwrap();
-            let r = (|| {
-                ssi.check_doomed(id, false)?;
-                let kind = if access == Access::Index { RangeKind::Gap } else { RangeKind::Predicate };
-                ssi.lock(id, Target::Range(lock_range.clone(), kind));
-                let mut out = Vec::new();
-                for range in ranges {
-                    let f = scan(range);
-                    for (key, (_, value, own, unseen)) in &f {
-                        for &w in unseen {
-                            ssi.conflict_out(id, w)?;
-                        }
-                        if access == Access::Index && value.is_some() && !own {
-                            ssi.lock(id, Target::Key(key.clone()));
-                        }
+            if let Err(reason) = ssi.check_doomed(id, false) {
+                drop(ssi);
+                return Err(self.fail(Error::Serialization(reason)));
+            }
+            let kind = if access == Access::Index { RangeKind::Gap } else { RangeKind::Predicate };
+            ssi.lock(id, Target::Range(lock_range.clone(), kind));
+            let mut out = Vec::new();
+            let mut failed = None;
+            'ranges: for range in ranges {
+                let f = scan(range);
+                for (key, (_, value, own, unseen)) in &f {
+                    if let Some(r) = unseen.iter().find_map(|&w| ssi.conflict_out(id, w).err()) {
+                        failed = Some(r);
+                        out.push(f);
+                        break 'ranges;
                     }
-                    out.push(f);
+                    if access == Access::Index && value.is_some() && !own {
+                        ssi.lock(id, Target::Key(key.clone()));
+                    }
                 }
-                Ok(out)
-            })();
-            drop(ssi);
-            r.map_err(|reason| self.fail(Error::Serialization(reason)))?
+                out.push(f);
+            }
+            (out, failed)
         } else {
-            ranges.iter().map(scan).collect()
+            (ranges.iter().map(scan).collect(), None)
         };
         let mut rows = Vec::new();
         for (range, f) in ranges.iter().zip(found) {
             if let Some(rec) = &mut self.rec {
                 let observed = f.iter().filter(|(_, (w, ..))| *w != INIT_TXN).map(|(k, (w, ..))| (k.clone(), *w)).collect();
-                rec.reads.push(Read::Range { range: range.clone(), observed });
+                rec.reads.push(Read::Range { range: range.clone(), observed, at: snap });
             }
             rows.extend(f.into_iter().filter_map(|(k, (_, v, ..))| v.map(|v| (k, v))));
+        }
+        if let Some(reason) = failed {
+            return Err(self.fail(Error::Serialization(reason)));
         }
         Ok(rows)
     }
@@ -651,6 +661,11 @@ impl Txn {
             check().map(|_| storage.with_chain_mut(key, |c| c.write(id, value)))
         };
         if let Err(e) = r {
+            // Keep the write SSI refused in the record: it is the write that
+            // would have closed the cycle.
+            if matches!(e, Error::Serialization(_)) && self.written.insert(key.to_vec(), tombstone).is_none() {
+                self.writes.push(key.to_vec());
+            }
             return Err(self.fail(e));
         }
         if self.written.insert(key.to_vec(), tombstone).is_none() {

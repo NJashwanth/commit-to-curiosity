@@ -118,6 +118,53 @@ pub fn version_order(h: &History) -> VersionOrder {
         .collect()
 }
 
+/// Commit timestamps of committed writers.
+fn commit_times(h: &History) -> HashMap<TxnId, u64> {
+    h.committed().filter_map(|t| t.commit.map(|c| (t.id, c))).collect()
+}
+
+/// The version of `key` a snapshot at `at` saw: the newest writer that had
+/// committed by then, or the initial version.
+fn visible_at(order: &VersionOrder, ts: &HashMap<TxnId, u64>, key: &[u8], at: u64) -> TxnId {
+    // Versions are in commit order, so binary search.
+    order
+        .get(key)
+        .and_then(|ws| {
+            let n = ws.partition_point(|w| ts.get(w).is_some_and(|&c| c <= at));
+            n.checked_sub(1).map(|i| ws[i])
+        })
+        .unwrap_or(INIT_TXN)
+}
+
+/// Every (key, observed writer) pair a transaction's reads imply, with range
+/// reads expanded over every key the history ever wrote in the range.
+fn observations(t: &crate::history::TxnRecord, order: &VersionOrder, ts: &HashMap<TxnId, u64>) -> Vec<(Vec<u8>, TxnId)> {
+    let mut v = Vec::new();
+    for r in &t.reads {
+        match r {
+            Read::Item { key, observed, at } => {
+                let o = if *observed == crate::history::DERIVE { visible_at(order, ts, key, *at) } else { *observed };
+                v.push((key.clone(), o));
+            }
+            Read::Range { range, observed, at } => {
+                let seen: HashMap<&[u8], TxnId> = observed.iter().map(|(k, w)| (k.as_slice(), *w)).collect();
+                let keys: Vec<&Vec<u8>> = if range.hi.is_empty() {
+                    order.range(range.lo.clone()..).map(|(k, _)| k).collect()
+                } else if range.lo < range.hi {
+                    order.range(range.lo.clone()..range.hi.clone()).map(|(k, _)| k).collect()
+                } else {
+                    vec![]
+                };
+                for k in keys {
+                    let o = seen.get(k.as_slice()).copied().unwrap_or_else(|| visible_at(order, ts, k, *at));
+                    v.push((k.clone(), o));
+                }
+            }
+        }
+    }
+    v
+}
+
 /// Builds the graph with the commit-order version order.
 pub fn build(h: &History) -> Dsg {
     build_with(h, &version_order(h))
@@ -171,25 +218,10 @@ pub fn build_with(h: &History, order: &VersionOrder) -> Dsg {
             }
         }
     };
+    let ts = commit_times(h);
     for (ri, t) in committed.iter().enumerate() {
-        for r in &t.reads {
-            match r {
-                Read::Item { key, observed } => item(ri, t.id, key, *observed, &mut edges),
-                Read::Range { range, observed } => {
-                    let seen: HashMap<&[u8], TxnId> = observed.iter().map(|(k, w)| (k.as_slice(), *w)).collect();
-                    let keys: Vec<&Vec<u8>> = if range.hi.is_empty() {
-                        order.range(range.lo.clone()..).map(|(k, _)| k).collect()
-                    } else if range.lo < range.hi {
-                        order.range(range.lo.clone()..range.hi.clone()).map(|(k, _)| k).collect()
-                    } else {
-                        vec![]
-                    };
-                    for k in keys {
-                        let o = seen.get(k.as_slice()).copied().unwrap_or(INIT_TXN);
-                        item(ri, t.id, k, o, &mut edges);
-                    }
-                }
-            }
+        for (key, o) in observations(t, order, &ts) {
+            item(ri, t.id, &key, o, &mut edges);
         }
     }
     let adj = edges
@@ -371,24 +403,18 @@ pub fn check_graph(g: &Dsg) -> Report {
     }
     for comp in cycles(g, &[Edge::WW, Edge::WR, Edge::RW]) {
         let members: HashSet<usize> = comp.iter().copied().collect();
+        // The component as a graph of its own, re-indexed from 0.
+        let local: HashMap<usize, usize> = comp.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+        let compact = Dsg {
+            ids: comp.iter().map(|&v| g.ids[v]).collect(),
+            adj: comp
+                .iter()
+                .map(|&v| g.adj[v].iter().filter_map(|&(w, e)| local.get(&w).map(|&l| (l, e))).collect())
+                .collect(),
+            aborted_reads: vec![],
+        };
         let sub = |allowed: &[Edge]| -> Option<Vec<usize>> {
-            let restricted = Dsg {
-                ids: g.ids.clone(),
-                adj: g
-                    .adj
-                    .iter()
-                    .enumerate()
-                    .map(|(v, out)| {
-                        if members.contains(&v) {
-                            out.iter().filter(|(w, _)| members.contains(w)).copied().collect()
-                        } else {
-                            vec![]
-                        }
-                    })
-                    .collect(),
-                aborted_reads: vec![],
-            };
-            cycles(&restricted, allowed).into_iter().next()
+            cycles(&compact, allowed).into_iter().next().map(|c| c.into_iter().map(|l| comp[l]).collect())
         };
         if let Some(c) = sub(&[Edge::WW]) {
             r.add(Anomaly::G0, witness(g, &c, &[Edge::WW]));
@@ -441,7 +467,7 @@ mod tests {
         let mut r = TxnRecord::new(id, IsolationLevel::SnapshotIsolation, 0);
         r.outcome = Outcome::Committed;
         r.commit = Some(commit);
-        r.reads = reads.iter().map(|(k, o)| Read::Item { key: k.as_bytes().to_vec(), observed: *o }).collect();
+        r.reads = reads.iter().map(|(k, o)| Read::Item { key: k.as_bytes().to_vec(), observed: *o, at: 0 }).collect();
         r.writes = writes.iter().map(|k| (k.as_bytes().to_vec(), false)).collect();
         r
     }
@@ -519,7 +545,7 @@ mod tests {
         // Phantom: each counts a range, finds nothing, and inserts into it.
         let scan = |id: TxnId, commit: u64, key: &str| {
             let mut r = t(id, commit, &[], &[key]);
-            r.reads = vec![Read::Range { range: KeyRange::prefix(b"room/"), observed: vec![] }];
+            r.reads = vec![Read::Range { range: KeyRange::prefix(b"room/"), observed: vec![], at: 0 }];
             r
         };
         let h = History { txns: vec![scan(1, 1, "room/9am"), scan(2, 2, "room/10am")] };
@@ -530,11 +556,12 @@ mod tests {
         later.reads = vec![Read::Range {
             range: KeyRange::prefix(b"room/"),
             observed: vec![(b"room/10am".to_vec(), 2), (b"room/9am".to_vec(), 1)],
+            at: 2,
         }];
         let h = History { txns: vec![t(1, 1, &[], &["room/9am"]), t(2, 2, &[], &["room/10am"]), later] };
         assert!(check(&h).serializable());
         let mut empty = scan(4, 4, "z");
-        empty.reads = vec![Read::Range { range: KeyRange::new(b"b", b"a"), observed: vec![] }];
+        empty.reads = vec![Read::Range { range: KeyRange::new(b"b", b"a"), observed: vec![], at: 0 }];
         assert!(check(&History { txns: vec![empty] }).serializable());
     }
 
@@ -554,5 +581,248 @@ mod tests {
         }
         assert_eq!(more.g2, 5);
         assert_eq!(more.examples.len(), 3);
+    }
+}
+
+/// How many serialization-failure aborts were necessary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FalsePositives {
+    /// Transactions SSI aborted.
+    pub aborted: usize,
+    /// Aborts whose transaction, committed at its abort time, would have
+    /// closed a cycle: the abort prevented an anomaly.
+    pub necessary: usize,
+    /// Aborts that did not: the history would have stayed serializable.
+    pub unnecessary: usize,
+}
+
+impl FalsePositives {
+    /// Unnecessary aborts as a share of all SSI aborts.
+    pub fn rate(&self) -> f64 {
+        if self.aborted == 0 {
+            0.0
+        } else {
+            self.unnecessary as f64 / self.aborted as f64
+        }
+    }
+}
+
+/// For every transaction SSI aborted, asks whether committing it (at the
+/// moment it aborted, with the reads it had done and the writes it had
+/// staged) would have put it on a cycle of the committed history's graph.
+/// Returns `None` if the committed history itself is not serializable.
+pub fn false_positives(h: &History) -> Option<FalsePositives> {
+    use crate::history::Outcome;
+    let order = version_order(h);
+    let g = build_with(h, &order);
+    let n = g.ids.len();
+    // Topological order (Kahn). A cycle means there is nothing to measure.
+    let mut indeg = vec![0usize; n];
+    for out in &g.adj {
+        for &(w, _) in out {
+            indeg[w] += 1;
+        }
+    }
+    let mut topo = vec![0usize; n];
+    let mut q: VecDeque<usize> = (0..n).filter(|&v| indeg[v] == 0).collect();
+    let mut seen = 0;
+    while let Some(v) = q.pop_front() {
+        topo[v] = seen;
+        seen += 1;
+        for &(w, _) in &g.adj[v] {
+            indeg[w] -= 1;
+            if indeg[w] == 0 {
+                q.push_back(w);
+            }
+        }
+    }
+    if seen < n {
+        return None;
+    }
+    let index: HashMap<TxnId, usize> = g.ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let commit_ts = commit_times(h);
+    // Point readers of each version: (key, writer) -> reader nodes, and
+    // every range read with the snapshot it read at. A range read also read
+    // keys that never got a committed version (an aborted insert's key).
+    let mut readers: HashMap<(Vec<u8>, TxnId), Vec<usize>> = HashMap::new();
+    let mut range_reads: Vec<(&crate::storage::KeyRange, u64, HashMap<&[u8], TxnId>, usize)> = Vec::new();
+    for t in h.committed() {
+        let ri = index[&t.id];
+        for r in &t.reads {
+            match r {
+                Read::Item { key, observed, at } => {
+                    let o = if *observed == crate::history::DERIVE { visible_at(&order, &commit_ts, key, *at) } else { *observed };
+                    readers.entry((key.clone(), o)).or_default().push(ri);
+                }
+                Read::Range { range, observed, at } => {
+                    let seen = observed.iter().map(|(k, w)| (k.as_slice(), *w)).collect();
+                    range_reads.push((range, *at, seen, ri));
+                }
+            }
+        }
+    }
+    let reads_of = |t: &crate::history::TxnRecord| observations(t, &order, &commit_ts);
+    let successor = |key: &[u8], o: TxnId| -> Option<TxnId> {
+        let ws = order.get(key)?;
+        if o == INIT_TXN {
+            return ws.first().copied();
+        }
+        let p = ws.iter().position(|&w| w == o)?;
+        ws.get(p + 1).copied()
+    };
+    // Range reads grouped by range, so a write only visits the few distinct
+    // ranges that contain it.
+    let mut by_range: HashMap<&crate::storage::KeyRange, Vec<(u64, &HashMap<&[u8], TxnId>, usize)>> = HashMap::new();
+    for (range, at, seen, r) in &range_reads {
+        by_range.entry(*range).or_default().push((*at, seen, *r));
+    }
+    let ranges: Vec<_> = by_range
+        .into_iter()
+        .map(|(r, mut list)| {
+            list.sort_by_key(|x| x.0);
+            (r, list)
+        })
+        .collect();
+    // Per-abort marks instead of hash sets: mark[v] == stamp means v is in.
+    let mut mark_in = vec![0usize; n];
+    let mut mark_seen = vec![0usize; n];
+    let mut fp = FalsePositives::default();
+    for (stamp, t) in h.txns.iter().filter(|t| t.outcome == Outcome::Serialization).enumerate() {
+        let stamp = stamp + 1;
+        fp.aborted += 1;
+        let mut limit: Option<usize> = None;
+        let mut add_in = |v: usize, mark_in: &mut Vec<usize>| {
+            if mark_in[v] != stamp {
+                mark_in[v] = stamp;
+                limit = Some(limit.map_or(topo[v], |l: usize| l.max(topo[v])));
+            }
+        };
+        let mut outs: Vec<usize> = Vec::new();
+        for (k, o) in reads_of(t) {
+            if o == t.id {
+                continue;
+            }
+            if let Some(&w) = index.get(&o) {
+                add_in(w, &mut mark_in);
+            }
+            if let Some(s) = successor(&k, o).and_then(|s| index.get(&s)) {
+                outs.push(*s);
+            }
+        }
+        for (k, _) in &t.writes {
+            let ws: &[TxnId] = order.get(k).map(Vec::as_slice).unwrap_or(&[]);
+            let split = ws.partition_point(|w| commit_ts[w] <= t.end);
+            let prev = if split == 0 { INIT_TXN } else { ws[split - 1] };
+            // Range readers saw `prev` if they read between its commit and
+            // the next version's.
+            let lo = if split == 0 { 0 } else { commit_ts[&prev] };
+            let hi = ws.get(split).map_or(u64::MAX, |w| commit_ts[w]);
+            if let Some(&p) = index.get(&prev) {
+                add_in(p, &mut mark_in);
+            }
+            for &r in readers.get(&(k.clone(), prev)).map(Vec::as_slice).unwrap_or(&[]) {
+                add_in(r, &mut mark_in);
+            }
+            for (range, list) in &ranges {
+                if range.contains(k) {
+                    let from = list.partition_point(|x| x.0 < lo);
+                    for &(at, seen, r) in &list[from..] {
+                        if at >= hi {
+                            break;
+                        }
+                        let o = seen.get(k.as_slice()).copied().unwrap_or(prev);
+                        if o == prev {
+                            add_in(r, &mut mark_in);
+                        }
+                    }
+                }
+            }
+            if let Some(next) = ws.get(split).and_then(|w| index.get(w)) {
+                outs.push(*next);
+            }
+        }
+        let cyclic = match limit {
+            None => false,
+            Some(limit) => {
+                let mut q: VecDeque<usize> = outs.into_iter().filter(|&a| topo[a] <= limit).collect();
+                let mut hit = false;
+                while let Some(v) = q.pop_front() {
+                    if mark_in[v] == stamp {
+                        hit = true;
+                        break;
+                    }
+                    if mark_seen[v] == stamp {
+                        continue;
+                    }
+                    mark_seen[v] = stamp;
+                    for &(w, _) in &g.adj[v] {
+                        if topo[w] <= limit && mark_seen[w] != stamp {
+                            q.push_back(w);
+                        }
+                    }
+                }
+                hit
+            }
+        };
+        if cyclic {
+            fp.necessary += 1;
+        } else {
+            fp.unnecessary += 1;
+        }
+    }
+    Some(fp)
+}
+
+#[cfg(test)]
+mod fp_tests {
+    use super::*;
+    use crate::history::{Outcome, TxnRecord};
+    use crate::txn::IsolationLevel;
+
+    fn rec(id: TxnId, commit: Option<u64>, end: u64, reads: &[(&str, TxnId)], writes: &[&str], outcome: Outcome) -> TxnRecord {
+        let mut r = TxnRecord::new(id, IsolationLevel::Serializable, 0);
+        r.outcome = outcome;
+        r.commit = commit;
+        r.end = end;
+        r.reads = reads.iter().map(|(k, o)| Read::Item { key: k.as_bytes().to_vec(), observed: *o, at: 0 }).collect();
+        r.writes = writes.iter().map(|k| (k.as_bytes().to_vec(), false)).collect();
+        r
+    }
+
+    #[test]
+    fn necessary_and_unnecessary_aborts() {
+        // Write skew: T2 committed; T3 read x and y at the start and wanted to
+        // write y. Committing it closes T2 -rw-> T3 -rw-> T2: necessary.
+        let h = History {
+            txns: vec![
+                rec(1, Some(1), 1, &[], &["x", "y"], Outcome::Committed),
+                rec(2, Some(2), 2, &[("x", 1), ("y", 1)], &["x"], Outcome::Committed),
+                rec(3, None, 2, &[("x", 1), ("y", 1)], &["y"], Outcome::Serialization),
+            ],
+        };
+        let fp = false_positives(&h).unwrap();
+        assert_eq!((fp.aborted, fp.necessary, fp.unnecessary), (1, 1, 0));
+        // T3 only read y: committing it is harmless (it serializes before T2).
+        let h = History {
+            txns: vec![
+                rec(1, Some(1), 1, &[], &["x", "y"], Outcome::Committed),
+                rec(2, Some(2), 2, &[("x", 1)], &["x"], Outcome::Committed),
+                rec(3, None, 2, &[("y", 1)], &["z"], Outcome::Serialization),
+                rec(4, None, 3, &[], &[], Outcome::WriteConflict),
+            ],
+        };
+        let fp = false_positives(&h).unwrap();
+        assert_eq!((fp.aborted, fp.necessary, fp.unnecessary), (1, 0, 1));
+        assert!((fp.rate() - 1.0).abs() < 1e-9);
+        assert_eq!(FalsePositives::default().rate(), 0.0);
+        // A non-serializable committed history has nothing to measure.
+        let h = History {
+            txns: vec![
+                rec(1, Some(1), 1, &[], &["x", "y"], Outcome::Committed),
+                rec(2, Some(2), 2, &[("x", 1), ("y", 1)], &["x"], Outcome::Committed),
+                rec(3, Some(3), 3, &[("x", 1), ("y", 1)], &["y"], Outcome::Committed),
+            ],
+        };
+        assert!(false_positives(&h).is_none());
     }
 }
