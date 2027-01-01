@@ -1,4 +1,16 @@
 //! Transaction manager: snapshots, reads, writes, commit and abort.
+//!
+//! Timestamps come from one logical clock. A commit takes the commit lock,
+//! publishes every pending write with timestamp `clock + 1`, and only then
+//! advances the clock, so a snapshot (a plain load of the clock) always sees
+//! either all of a transaction's writes or none of them.
+
+use crate::storage::{KeyRange, Storage, DEFAULT_SHARDS};
+use crate::version::{Ts, TxnId, Value, INIT_TXN};
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// The three isolation levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,20 +42,464 @@ impl IsolationLevel {
             IsolationLevel::Serializable => "SSI",
         }
     }
+
+    /// All three, weakest first.
+    pub const ALL: [IsolationLevel; 3] =
+        [IsolationLevel::ReadCommitted, IsolationLevel::SnapshotIsolation, IsolationLevel::Serializable];
+}
+
+/// Why an operation failed. Every error except `Duplicate` aborts the
+/// transaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// A write-write conflict (PostgreSQL: "could not serialize access due to
+    /// concurrent update").
+    WriteConflict,
+    /// A write in a transaction declared READ ONLY.
+    ReadOnly,
+    /// An insert of a key that already exists (the transaction stays open).
+    Duplicate,
+    /// The transaction already failed; only rollback is possible.
+    Aborted,
+    /// The transaction already committed or rolled back.
+    Finished,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::WriteConflict => write!(f, "could not serialize access due to concurrent update"),
+            Error::ReadOnly => write!(f, "cannot execute a write in a read-only transaction"),
+            Error::Duplicate => write!(f, "duplicate key value violates unique constraint"),
+            Error::Aborted => {
+                write!(f, "current transaction is aborted, commands ignored until end of transaction block")
+            }
+            Error::Finished => write!(f, "transaction is already finished"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Result alias.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Engine settings.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Number of storage shards.
+    pub shards: usize,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config { shards: DEFAULT_SHARDS }
+    }
+}
+
+/// Options for one transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TxnOptions {
+    pub level: IsolationLevel,
+    pub read_only: bool,
+}
+
+impl TxnOptions {
+    /// A read-write transaction at `level`.
+    pub fn new(level: IsolationLevel) -> TxnOptions {
+        TxnOptions { level, read_only: false }
+    }
+}
+
+/// Counters for reports.
+#[derive(Default, Debug)]
+pub struct Stats {
+    pub commits: AtomicU64,
+    pub aborts: AtomicU64,
+    pub write_conflicts: AtomicU64,
+}
+
+/// Transactions that are running, with their snapshots.
+#[derive(Default)]
+struct Active {
+    txns: BTreeMap<TxnId, Ts>,
+}
+
+/// The database.
+pub struct Db {
+    pub(crate) storage: Storage,
+    clock: AtomicU64,
+    next_txn: AtomicU64,
+    commit_lock: Mutex<()>,
+    active: Mutex<Active>,
+    pub stats: Stats,
+}
+
+impl Db {
+    /// A new, empty database.
+    pub fn new(cfg: Config) -> Arc<Db> {
+        Arc::new(Db {
+            storage: Storage::new(cfg.shards),
+            clock: AtomicU64::new(0),
+            next_txn: AtomicU64::new(INIT_TXN + 1),
+            commit_lock: Mutex::new(()),
+            active: Mutex::new(Active::default()),
+            stats: Stats::default(),
+        })
+    }
+
+    /// The last commit timestamp.
+    pub fn now(&self) -> Ts {
+        self.clock.load(Ordering::SeqCst)
+    }
+
+    /// Starts a read-write transaction.
+    pub fn begin(self: &Arc<Self>, level: IsolationLevel) -> Txn {
+        self.begin_with(TxnOptions::new(level))
+    }
+
+    /// Starts a transaction with options.
+    pub fn begin_with(self: &Arc<Self>, opts: TxnOptions) -> Txn {
+        let id = self.next_txn.fetch_add(1, Ordering::SeqCst);
+        let snapshot = {
+            let mut active = self.active.lock().unwrap();
+            let s = self.now();
+            active.txns.insert(id, s);
+            s
+        };
+        Txn {
+            db: Arc::clone(self),
+            id,
+            opts,
+            snapshot,
+            state: State::Active,
+            writes: Vec::new(),
+            written: HashSet::new(),
+        }
+    }
+
+    /// Number of running transactions.
+    pub fn active_count(&self) -> usize {
+        self.active.lock().unwrap().txns.len()
+    }
+
+    /// Number of keys and stored versions.
+    pub fn storage_stats(&self) -> (usize, usize) {
+        self.storage.stats()
+    }
+
+    fn finish(&self, id: TxnId) {
+        self.active.lock().unwrap().txns.remove(&id);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Active,
+    Failed,
+    Committed,
+    RolledBack,
+}
+
+/// A transaction. Dropping an unfinished transaction rolls it back.
+pub struct Txn {
+    db: Arc<Db>,
+    id: TxnId,
+    opts: TxnOptions,
+    snapshot: Ts,
+    state: State,
+    writes: Vec<Vec<u8>>,
+    written: HashSet<Vec<u8>>,
+}
+
+impl Txn {
+    /// This transaction's id.
+    pub fn id(&self) -> TxnId {
+        self.id
+    }
+
+    /// Its isolation level.
+    pub fn level(&self) -> IsolationLevel {
+        self.opts.level
+    }
+
+    /// The snapshot taken at begin (Read Committed takes a new one per read).
+    pub fn snapshot(&self) -> Ts {
+        self.snapshot
+    }
+
+    /// True until commit, rollback or a failure.
+    pub fn is_active(&self) -> bool {
+        self.state == State::Active
+    }
+
+    fn check(&self) -> Result<()> {
+        match self.state {
+            State::Active => Ok(()),
+            State::Failed => Err(Error::Aborted),
+            State::Committed | State::RolledBack => Err(Error::Finished),
+        }
+    }
+
+    fn read_ts(&self) -> Ts {
+        match self.opts.level {
+            IsolationLevel::ReadCommitted => self.db.now(),
+            _ => self.snapshot,
+        }
+    }
+
+    fn fail(&mut self, e: Error) -> Error {
+        if self.state == State::Active {
+            self.undo();
+            self.state = State::Failed;
+            self.db.stats.aborts.fetch_add(1, Ordering::Relaxed);
+            if e == Error::WriteConflict {
+                self.db.stats.write_conflicts.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        e
+    }
+
+    fn undo(&mut self) {
+        for key in &self.writes {
+            self.db.storage.with_chain_mut(key, |c| c.abort(self.id));
+        }
+        self.db.finish(self.id);
+    }
+
+    /// Reads one key.
+    pub fn get(&mut self, key: &[u8]) -> Result<Option<Value>> {
+        self.check()?;
+        let snap = self.read_ts();
+        let id = self.id;
+        Ok(self.db.storage.with_chain(key, |c| c.and_then(|c| c.read(snap, id).value.cloned())))
+    }
+
+    /// Reads every live key in `range`, in key order.
+    pub fn scan(&mut self, range: &KeyRange) -> Result<Vec<(Vec<u8>, Value)>> {
+        self.check()?;
+        let snap = self.read_ts();
+        let id = self.id;
+        Ok(self.db.storage.scan(range, |_, c| c.read(snap, id).value.cloned()))
+    }
+
+    /// Writes a value (insert or update).
+    pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result<()> {
+        self.write(key, Some(value.to_vec()))
+    }
+
+    /// Deletes a key. Returns whether it existed.
+    pub fn delete(&mut self, key: &[u8]) -> Result<bool> {
+        self.check()?;
+        let snap = self.read_ts();
+        let id = self.id;
+        let existed = self.db.storage.with_chain(key, |c| c.is_some_and(|c| c.exists(snap, id)));
+        if existed {
+            self.write(key, None)?;
+        }
+        Ok(existed)
+    }
+
+    fn write(&mut self, key: &[u8], value: Option<Value>) -> Result<()> {
+        self.check()?;
+        if self.opts.read_only {
+            return Err(self.fail(Error::ReadOnly));
+        }
+        let id = self.id;
+        self.db.storage.with_chain_mut(key, |c| c.write(id, value));
+        if self.written.insert(key.to_vec()) {
+            self.writes.push(key.to_vec());
+        }
+        Ok(())
+    }
+
+    /// Commits. Returns the commit timestamp (`None` for a transaction that
+    /// wrote nothing).
+    pub fn commit(&mut self) -> Result<Option<Ts>> {
+        self.check()?;
+        let mut ts = None;
+        if !self.writes.is_empty() {
+            let _guard = self.db.commit_lock.lock().unwrap();
+            let t = self.db.now() + 1;
+            for key in &self.writes {
+                self.db.storage.with_chain_mut(key, |c| c.commit(self.id, t));
+            }
+            self.db.clock.store(t, Ordering::SeqCst);
+            ts = Some(t);
+        }
+        self.db.finish(self.id);
+        self.state = State::Committed;
+        self.db.stats.commits.fetch_add(1, Ordering::Relaxed);
+        Ok(ts)
+    }
+
+    /// Rolls back. Safe to call on a failed transaction.
+    pub fn rollback(&mut self) {
+        match self.state {
+            State::Active => {
+                self.undo();
+                self.state = State::RolledBack;
+                self.db.stats.aborts.fetch_add(1, Ordering::Relaxed);
+            }
+            State::Failed => self.state = State::RolledBack,
+            _ => {}
+        }
+    }
+}
+
+impl Drop for Txn {
+    fn drop(&mut self) {
+        self.rollback();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use IsolationLevel::*;
+
+    fn db() -> Arc<Db> {
+        Db::new(Config::default())
+    }
+
+    fn load(db: &Arc<Db>, pairs: &[(&str, &str)]) {
+        let mut t = db.begin(ReadCommitted);
+        for (k, v) in pairs {
+            t.put(k.as_bytes(), v.as_bytes()).unwrap();
+        }
+        t.commit().unwrap();
+    }
+
+    fn get(t: &mut Txn, k: &str) -> Option<String> {
+        t.get(k.as_bytes()).unwrap().map(|v| String::from_utf8(v).unwrap())
+    }
 
     #[test]
     fn parse_levels() {
-        assert_eq!(IsolationLevel::parse("RC"), Some(IsolationLevel::ReadCommitted));
-        assert_eq!(IsolationLevel::parse("si"), Some(IsolationLevel::SnapshotIsolation));
-        assert_eq!(IsolationLevel::parse("ssi"), Some(IsolationLevel::Serializable));
+        assert_eq!(IsolationLevel::parse("RC"), Some(ReadCommitted));
+        assert_eq!(IsolationLevel::parse("si"), Some(SnapshotIsolation));
+        assert_eq!(IsolationLevel::parse("ssi"), Some(Serializable));
         assert_eq!(IsolationLevel::parse("x"), None);
-        assert_eq!(IsolationLevel::Serializable.short(), "SSI");
-        assert_eq!(IsolationLevel::ReadCommitted.short(), "RC");
-        assert_eq!(IsolationLevel::SnapshotIsolation.short(), "SI");
+        assert_eq!(Serializable.short(), "SSI");
+        assert_eq!(ReadCommitted.short(), "RC");
+        assert_eq!(SnapshotIsolation.short(), "SI");
+        assert_eq!(IsolationLevel::ALL.len(), 3);
+    }
+
+    #[test]
+    fn no_dirty_reads_and_own_writes_visible() {
+        let db = db();
+        load(&db, &[("x", "1")]);
+        let mut a = db.begin(ReadCommitted);
+        let mut b = db.begin(ReadCommitted);
+        a.put(b"x", b"2").unwrap();
+        assert_eq!(get(&mut a, "x").as_deref(), Some("2"));
+        assert_eq!(get(&mut b, "x").as_deref(), Some("1"));
+        a.commit().unwrap();
+        // Read Committed: the next statement sees the new commit.
+        assert_eq!(get(&mut b, "x").as_deref(), Some("2"));
+        b.commit().unwrap();
+        assert_eq!(db.active_count(), 0);
+    }
+
+    #[test]
+    fn snapshot_reads_are_stable() {
+        let db = db();
+        load(&db, &[("x", "1"), ("y", "1")]);
+        let mut s = db.begin(SnapshotIsolation);
+        let mut w = db.begin(ReadCommitted);
+        w.put(b"x", b"2").unwrap();
+        w.delete(b"y").unwrap();
+        w.put(b"z", b"new").unwrap();
+        w.commit().unwrap();
+        assert_eq!(get(&mut s, "x").as_deref(), Some("1"));
+        assert_eq!(get(&mut s, "y").as_deref(), Some("1"));
+        assert_eq!(get(&mut s, "z"), None);
+        let rows = s.scan(&KeyRange::all()).unwrap();
+        assert_eq!(rows.len(), 2);
+        s.commit().unwrap();
+        let mut r = db.begin(SnapshotIsolation);
+        let rows = r.scan(&KeyRange::all()).unwrap();
+        let keys: Vec<_> = rows.iter().map(|(k, _)| String::from_utf8(k.clone()).unwrap()).collect();
+        assert_eq!(keys, vec!["x", "z"]);
+    }
+
+    #[test]
+    fn rollback_and_drop_discard_writes() {
+        let db = db();
+        load(&db, &[("x", "1")]);
+        let mut a = db.begin(SnapshotIsolation);
+        a.put(b"x", b"9").unwrap();
+        a.put(b"new", b"9").unwrap();
+        a.rollback();
+        assert_eq!(a.get(b"x"), Err(Error::Finished));
+        {
+            let mut b = db.begin(SnapshotIsolation);
+            b.put(b"x", b"8").unwrap();
+        }
+        let mut c = db.begin(SnapshotIsolation);
+        assert_eq!(get(&mut c, "x").as_deref(), Some("1"));
+        assert_eq!(get(&mut c, "new"), None);
+        assert!(!c.delete(b"missing").unwrap());
+        assert_eq!(db.storage_stats(), (1, 1));
+        assert_eq!(db.stats.aborts.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn read_only_rejects_writes() {
+        let db = db();
+        let mut t = db.begin_with(TxnOptions { level: SnapshotIsolation, read_only: true });
+        assert_eq!(t.put(b"x", b"1"), Err(Error::ReadOnly));
+        assert!(!t.is_active());
+        assert_eq!(t.get(b"x"), Err(Error::Aborted));
+        assert_eq!(t.commit(), Err(Error::Aborted));
+        t.rollback();
+        assert_eq!(t.commit(), Err(Error::Finished));
+    }
+
+    #[test]
+    fn commit_timestamps_and_accessors() {
+        let db = db();
+        let mut t = db.begin(Serializable);
+        assert_eq!(t.level(), Serializable);
+        assert_eq!(t.snapshot(), 0);
+        assert!(t.id() > INIT_TXN);
+        t.put(b"a", b"1").unwrap();
+        assert_eq!(t.commit(), Ok(Some(1)));
+        let mut r = db.begin(Serializable);
+        assert_eq!(r.commit(), Ok(None));
+        assert_eq!(db.now(), 1);
+        assert_eq!(db.stats.commits.load(Ordering::Relaxed), 2);
+        for e in [Error::WriteConflict, Error::ReadOnly, Error::Duplicate, Error::Aborted, Error::Finished] {
+            assert!(!e.to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn concurrent_increments_under_read_committed_lose_updates_but_never_tear() {
+        let db = db();
+        load(&db, &[("a", "0"), ("b", "0")]);
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let db = Arc::clone(&db);
+                std::thread::spawn(move || {
+                    for _ in 0..200 {
+                        let mut t = db.begin(ReadCommitted);
+                        let a: u64 = String::from_utf8(t.get(b"a").unwrap().unwrap()).unwrap().parse().unwrap();
+                        let v = (a + 1).to_string();
+                        t.put(b"a", v.as_bytes()).unwrap();
+                        t.put(b"b", v.as_bytes()).unwrap();
+                        t.commit().unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        // Both keys are always written together, so every snapshot agrees.
+        let mut s = db.begin(SnapshotIsolation);
+        assert_eq!(s.get(b"a").unwrap(), s.get(b"b").unwrap());
+        assert_eq!(db.stats.commits.load(Ordering::Relaxed), 801);
     }
 }
